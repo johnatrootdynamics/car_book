@@ -1,6 +1,8 @@
 from calendar import Calendar
 from datetime import date, datetime, timedelta
 
+from sqlalchemy import and_, or_
+
 from ..models import Event, PrivateRentalBooking, PrivateRentalSlot, db
 
 
@@ -90,12 +92,56 @@ def slot_conflicts_with_event(track_id, slot_date, start_time, end_time, exclude
     query = Event.query.filter(Event.track_id == track_id, Event.event_date == slot_date)
     if exclude_event_id:
         query = query.filter(Event.id != exclude_event_id)
-    for event in query.all():
-        if not event.event_start_time or not event.event_end_time:
-            return event
-        if event.event_start_time < end_time and event.event_end_time > start_time:
-            return event
-    return None
+    return query.filter(_event_overlaps_window(start_time, end_time)).with_for_update(read=True).first()
+
+
+def _event_overlaps_window(start_time, end_time):
+    return or_(
+        Event.event_start_time.is_(None),
+        Event.event_end_time.is_(None),
+        and_(Event.event_start_time < end_time, Event.event_end_time > start_time),
+    )
+
+
+def rental_availability_conflicts(track_id, slot_dates, start_time, end_time):
+    """Check a batch against the current schedule while the caller holds the track lock."""
+    slots = (
+        PrivateRentalSlot.query.with_entities(PrivateRentalSlot.slot_date, PrivateRentalSlot.is_active)
+        .filter(
+            PrivateRentalSlot.track_id == track_id,
+            PrivateRentalSlot.slot_date.in_(slot_dates),
+            or_(
+                and_(
+                    PrivateRentalSlot.is_active.is_(True),
+                    PrivateRentalSlot.start_time < end_time,
+                    PrivateRentalSlot.end_time > start_time,
+                ),
+                and_(PrivateRentalSlot.start_time == start_time, PrivateRentalSlot.end_time == end_time),
+            ),
+        )
+        .order_by(PrivateRentalSlot.is_active.desc())
+        .with_for_update(read=True)
+        .all()
+    )
+    conflicts = {}
+    for slot_date, is_active in slots:
+        if is_active:
+            conflicts.setdefault(slot_date, ("rental_conflict", "That time overlaps another private rental slot."))
+        else:
+            conflicts.setdefault(slot_date, ("duplicate_slot", "That exact rental slot already exists."))
+
+    remaining = set(slot_dates) - conflicts.keys()
+    if remaining:
+        events = (
+            Event.query.with_entities(Event.event_date, Event.event_name)
+            .filter(Event.track_id == track_id, Event.event_date.in_(remaining), _event_overlaps_window(start_time, end_time))
+            .order_by(Event.id.asc())
+            .with_for_update(read=True)
+            .all()
+        )
+        for event_date, event_name in events:
+            conflicts.setdefault(event_date, ("event_conflict", f"That time overlaps {event_name}. Choose another window."))
+    return conflicts
 
 
 def slot_conflicts_with_slot(
@@ -114,7 +160,7 @@ def slot_conflicts_with_slot(
     )
     if exclude_slot_id:
         query = query.filter(PrivateRentalSlot.id != exclude_slot_id)
-    return query.order_by(PrivateRentalSlot.start_time.asc()).first()
+    return query.order_by(PrivateRentalSlot.start_time.asc()).with_for_update(read=True).first()
 
 
 def event_conflicts_with_rental_slot(
@@ -136,4 +182,4 @@ def event_conflicts_with_rental_slot(
             PrivateRentalSlot.start_time < end_time,
             PrivateRentalSlot.end_time > start_time,
         )
-    return query.order_by(PrivateRentalSlot.start_time.asc()).first()
+    return query.order_by(PrivateRentalSlot.start_time.asc()).with_for_update(read=True).first()

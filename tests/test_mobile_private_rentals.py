@@ -1,4 +1,4 @@
-"""Exercise mobile rental discovery, checkout, and verified payment returns."""
+"""Exercise mobile rental scheduling, discovery, and checkout."""
 
 from datetime import datetime, time, timedelta
 from types import SimpleNamespace
@@ -10,7 +10,7 @@ from racetrack import csrf
 from racetrack.mobile_api import _access_token, _local_today, mobile_api_bp
 from racetrack.models import (
     Car, Employee, Event, EventRegistration, PrivateRentalBooking, PrivateRentalSlot,
-    TrackPaymentMethod, User, db,
+    Track, TrackPaymentMethod, User, db,
 )
 from racetrack.services.demo_data_service import create_demo_track
 from test_browser_privacy import make_privacy_test_app
@@ -19,6 +19,7 @@ from test_browser_privacy import make_privacy_test_app
 class MobilePrivateRentalsTest(unittest.TestCase):
     route = "/api/v1/mobile/driver/events"
     checkout = "/api/v1/mobile/driver/private-rentals"
+    staff_route = "/api/v1/mobile/staff/private-rentals"
 
     def setUp(self):
         self.app = make_privacy_test_app()
@@ -102,6 +103,76 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         route = f"{self.route}/private-rentals"
         self.assertEqual(self.client.get(route).status_code, 401)
         self.assertEqual(self.client.get(route, headers=self.staff_headers).status_code, 403)
+
+    def test_office_can_publish_dates_across_months_and_review_skipped_conflicts(self):
+        next_month = (self.today.replace(day=1) + timedelta(days=62)).replace(day=1)
+        days = [next_month + timedelta(days=offset) for offset in range(-2, 4)]
+        dates = [day.isoformat() for day in days]
+        with self.app.app_context():
+            other_track = Track(name="Other track", city="Sample City", state="NY")
+            db.session.add(other_track)
+            db.session.flush()
+            db.session.add_all([
+                Event(track_id=self.track_id, event_date=days[1], event_name="All-day race"),
+                Event(track_id=self.track_id, event_date=days[2], event_name="Morning session",
+                      event_start_time=time(7), event_end_time=time(9)),
+                Event(track_id=other_track.id, event_date=days[0], event_name="Other track race"),
+                PrivateRentalSlot(track_id=self.track_id, slot_date=days[3], name="Existing rental",
+                                  start_time=time(11), end_time=time(12), price_cents=0, driver_limit=8),
+                PrivateRentalSlot(track_id=self.track_id, slot_date=days[4], name="Removed rental", is_active=False,
+                                  start_time=time(9), end_time=time(17), price_cents=0, driver_limit=8),
+            ])
+            db.session.commit()
+
+        request_body = {
+            "dates": [*reversed(dates), dates[0]], "name": "Winter availability",
+            "start_time": "09:00", "end_time": "17:00", "price": "175.50", "driver_limit": 12,
+        }
+        route = f"{self.staff_route}?month={next_month:%Y-%m}"
+        result = self.client.post(route, headers=self.staff_headers, json=request_body)
+        self.assertEqual(result.status_code, 201, result.json)
+        self.assertEqual(result.json["month"]["value"], f"{next_month:%Y-%m}")
+        self.assertEqual(result.json["created_dates"], [dates[0], dates[2], dates[5]])
+        self.assertEqual([(row["date"], row["code"]) for row in result.json["skipped"]], [
+            (dates[1], "event_conflict"), (dates[3], "rental_conflict"), (dates[4], "duplicate_slot"),
+        ])
+        self.assertIn("All-day race", result.json["skipped"][0]["message"])
+
+        repeated = self.client.post(route, headers=self.staff_headers, json=request_body)
+        self.assertEqual(repeated.status_code, 200, repeated.json)
+        self.assertEqual(repeated.json["created_dates"], [])
+        self.assertEqual([row["date"] for row in repeated.json["skipped"]], dates)
+        listed = self.client.get(f"{self.route}/private-rentals", headers=self.driver_headers)
+        published = [row for row in listed.json["rentals"] if row["name"] == request_body["name"]]
+        self.assertEqual([row["date"] for row in published], [dates[0], dates[2], dates[5]])
+        self.assertTrue(all((row["price"], row["driver_limit"]) == (175.50, 12) for row in published))
+
+    def test_batch_validation_and_permissions_preserve_single_day_checkout(self):
+        with self.app.app_context():
+            gate_staff = Employee(track_id=self.track_id, full_name="Gate staff",
+                                  email="gate-staff@example.test", role="track_staff", password_hash="unused")
+            db.session.add(gate_staff)
+            db.session.flush()
+            gate_headers = {"Authorization": f"Bearer {_access_token(gate_staff)}"}
+            db.session.commit()
+
+        future = (self.today + timedelta(days=70)).isoformat()
+        past = (self.today - timedelta(days=1)).isoformat()
+        settings = {"name": "Office rental", "start_time": "09:00", "end_time": "17:00", "price": 100, "driver_limit": 10}
+        blocked = self.client.post(self.staff_route, headers=gate_headers, json={**settings, "dates": [future]})
+        self.assertEqual(blocked.status_code, 403)
+        for dates in ([], [future, past], [future, {}], [future] * 367):
+            invalid = self.client.post(self.staff_route, headers=self.staff_headers, json={**settings, "dates": dates})
+            self.assertEqual(invalid.status_code, 400, invalid.json)
+        with self.app.app_context():
+            self.assertEqual(PrivateRentalSlot.query.filter_by(name=settings["name"]).count(), 0)
+
+        single = self.client.post(self.staff_route, headers=self.staff_headers, json={**settings, "date": future})
+        self.assertEqual(single.status_code, 201, single.json)
+        self.assertNotIn("created_dates", single.json)
+        duplicate = self.client.post(self.staff_route, headers=self.staff_headers, json={**settings, "date": future})
+        self.assertEqual(duplicate.status_code, 409, duplicate.json)
+        self.assertEqual(duplicate.json["error"], "rental_conflict")
 
     @patch("racetrack.user_routes._safe_send_email")
     def test_free_rental_confirms_once_and_only_accepts_owned_vehicles(self, send_email):

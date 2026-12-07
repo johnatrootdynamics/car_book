@@ -16,7 +16,7 @@ from flask import Blueprint, current_app, g, jsonify, redirect, request, url_for
 from flask_login import login_user
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import func, or_
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import selectinload
 from urllib.parse import urlencode, urlsplit
 from werkzeug.datastructures import FileStorage
@@ -118,6 +118,7 @@ from .services.rental_service import (
     create_rental_hold,
     event_conflicts_with_rental_slot,
     lock_rental_booking,
+    rental_availability_conflicts,
     rental_month_context,
     slot_conflicts_with_event,
     slot_conflicts_with_slot,
@@ -4570,6 +4571,9 @@ def _rental_slot_payload(slot, booking=None):
     }
 
 
+MAX_RENTAL_BATCH_DAYS = 366
+
+
 def _staff_rental_payload(raw_month=None):
     track_id = g.mobile_user.track_id
     calendar = rental_month_context(raw_month, today=_local_today())
@@ -4613,6 +4617,7 @@ def _staff_rental_payload(raw_month=None):
             "next": calendar["next_value"],
         },
         "today": _local_today().isoformat(),
+        "max_batch_days": MAX_RENTAL_BATCH_DAYS,
         "slots": [
             _rental_slot_payload(slot, bookings.get(slot.id)) for slot in month_slots
         ],
@@ -4647,13 +4652,24 @@ def staff_private_rental_create():
     guard = _mobile_office_guard()
     if guard:
         return guard
-    body = request.get_json(silent=True) or {}
-    name = (body.get("name") or "").strip()
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _json_error("Enter rental availability details.", 400, "invalid_request")
+    raw_name = body.get("name")
+    name = raw_name.strip() if isinstance(raw_name, str) else ""
     if not name or len(name) > 120:
         return _json_error("Slot name is required and must be 120 characters or fewer.", 400, "invalid_name")
-    slot_date, error = _mobile_date(body.get("date"), "Available date")
-    if error:
-        return _json_error(error, 400, "invalid_date")
+    is_batch = "dates" in body
+    raw_dates = body.get("dates") if is_batch else [body.get("date")]
+    if not isinstance(raw_dates, list) or not 1 <= len(raw_dates) <= MAX_RENTAL_BATCH_DAYS:
+        return _json_error(f"Select 1 to {MAX_RENTAL_BATCH_DAYS} dates.", 400, "invalid_dates")
+    dates = set()
+    for raw_date in raw_dates:
+        slot_date, error = _mobile_date(raw_date, "Available date")
+        if error:
+            return _json_error(error, 400, "invalid_date")
+        dates.add(slot_date)
+    dates = sorted(dates)
     start_time, start_error = _mobile_time(body.get("start_time"), required=True)
     end_time, end_error = _mobile_time(body.get("end_time"), required=True)
     if start_error or end_error:
@@ -4667,33 +4683,41 @@ def staff_private_rental_create():
     if error:
         return _json_error(error, 400, "invalid_capacity")
     track_id = g.mobile_user.track_id
-    db.session.query(Track).filter(Track.id == track_id).with_for_update().one()
-    if slot_conflicts_with_slot(track_id, slot_date, start_time, end_time):
-        return _json_error("That time overlaps another private rental slot.", 409, "rental_conflict")
-    conflicting_event = slot_conflicts_with_event(track_id, slot_date, start_time, end_time)
-    if conflicting_event:
-        return _json_error(
-            f"That time overlaps {conflicting_event.event_name}. Choose another window.",
-            409,
-            "event_conflict",
-        )
-    slot = PrivateRentalSlot(
-        track_id=track_id,
-        name=name,
-        slot_date=slot_date,
-        start_time=start_time,
-        end_time=end_time,
-        price_cents=price_cents,
-        driver_limit=driver_limit,
-        created_by_employee_id=g.mobile_user.id,
-    )
-    db.session.add(slot)
     try:
+        db.session.query(Track).filter(Track.id == track_id).with_for_update().one()
+        conflicts = rental_availability_conflicts(track_id, dates, start_time, end_time)
+        if not is_batch and conflicts:
+            code, message = conflicts[dates[0]]
+            return _json_error(message, 409, code)
+        created_dates = [day for day in dates if day not in conflicts]
+        db.session.add_all([
+            PrivateRentalSlot(
+                track_id=track_id, name=name, slot_date=day, start_time=start_time, end_time=end_time,
+                price_cents=price_cents, driver_limit=driver_limit, created_by_employee_id=g.mobile_user.id,
+            )
+            for day in created_dates
+        ])
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        return _json_error("That exact rental slot already exists.", 409, "duplicate_slot")
-    return jsonify(_staff_rental_payload(slot.slot_date.strftime("%Y-%m"))), 201
+        return _json_error("The rental calendar changed. Try publishing again.", 409, "rental_calendar_changed")
+    except OperationalError as error:
+        db.session.rollback()
+        if error.orig.args and error.orig.args[0] in (1205, 1213):
+            return _json_error("The rental calendar is being updated. Try publishing again.", 409, "rental_calendar_busy")
+        raise
+
+    month = dates[0].strftime("%Y-%m")
+    if not is_batch:
+        return jsonify(_staff_rental_payload(month)), 201
+    return jsonify({
+        **_staff_rental_payload(request.args.get("month") or month),
+        "created_dates": [day.isoformat() for day in created_dates],
+        "skipped": [
+            {"date": day.isoformat(), "code": conflicts[day][0], "message": conflicts[day][1]}
+            for day in dates if day in conflicts
+        ],
+    }), 201 if created_dates else 200
 
 
 @mobile_api_bp.delete("/staff/private-rentals/<int:slot_id>")

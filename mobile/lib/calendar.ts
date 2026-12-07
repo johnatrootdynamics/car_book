@@ -25,3 +25,15 @@ export function shiftMonth(month: string, offset: number) {
   date.setMonth(date.getMonth() + offset);
   return dateValue(date).slice(0, 7);
 }
+
+export function calendarDateRange(first: string, last: string, limit: number) {
+  const [start, end] = first <= last ? [first, last] : [last, first];
+  const date = dateFromValue(start);
+  const dates: string[] = [];
+  for (let value = start; value <= end; value = dateValue(date)) {
+    if (dates.length === limit) return null;
+    dates.push(value);
+    date.setDate(date.getDate() + 1);
+  }
+  return dates;
+}
