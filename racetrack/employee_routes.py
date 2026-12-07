@@ -73,6 +73,7 @@ from .services.order_service import filter_order_rows, format_money, load_order_
 from .services.payment_service import effective_payment_status, payment_is_confirmed
 from .services.rental_service import (
     active_bookings_by_slot,
+    confirmed_private_rental,
     event_conflicts_with_rental_slot,
     rental_month_context,
     slot_conflicts_with_event,
@@ -1193,6 +1194,8 @@ def ticket_verification():
         return "used" if ticket_item.checked_in_at else "valid"
 
     def driver_ticket_state(registration, order):
+        if confirmed_private_rental(registration.event):
+            return "used" if registration.checked_in_at else "valid"
         if not order or not payment_is_confirmed(
             order.payment_status,
             order.payment_method,

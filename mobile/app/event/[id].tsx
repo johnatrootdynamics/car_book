@@ -2,15 +2,18 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import QRCode from 'react-native-qrcode-svg';
 
-import { Card, Empty, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
+import { RentalInviteButton } from '@/components/RentalInviteButton';
+import { Button, Card, Empty, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { eventDate, money } from '@/lib/format';
 import { palette } from '@/lib/theme';
 import type { TrackEvent } from '@/lib/types';
 import { useAuth } from '@/providers/AuthProvider';
 
 type Detail = TrackEvent & {
-  registration?: { checked_in_at: string | null; ticket_code: string; car: { label: string } } | null;
+  invite_url?: string | null;
+  registration?: { checked_in_at: string | null; ticket_code: string; car: { label: string }; qr_value?: string } | null;
   vendors?: { id: number | null; business_name: string; website?: string; logo_url?: string }[];
   registration_count?: number;
   checked_in_count?: number;
@@ -30,6 +33,7 @@ export default function EventDetailScreen() {
   const { account, api } = useAuth();
   const [event, setEvent] = useState<Detail | null>(null);
   const [failed, setFailed] = useState(false);
+  const [showQr, setShowQr] = useState(false);
 
   useFocusEffect(useCallback(() => {
     if (!account || !['user', 'employee'].includes(account.type)) {
@@ -77,7 +81,7 @@ export default function EventDetailScreen() {
     <Hero eyebrow={event.type === 'private' ? 'Private rental' : event.track.name} title={event.name} subtitle={`${eventDate(event.date)} · ${event.track.location}`} />
     <Card>
       <Text style={ui.title}>Event details</Text>
-      <View style={styles.line}><Text style={ui.body}>Driver admission</Text><Text style={styles.value}>{money(event.prices.driver)}</Text></View>
+      {event.type === 'public' ? <View style={styles.line}><Text style={ui.body}>Driver admission</Text><Text style={styles.value}>{money(event.prices.driver)}</Text></View> : null}
       <View style={styles.line}><Text style={ui.body}>Capacity</Text><Text style={styles.value}>{event.availability?.driver?.unlimited ? 'Open' : `${event.availability?.driver?.remaining ?? 0} left`}</Text></View>
       {account?.type === 'employee' ? <View style={styles.ticketSummary}>
         <View style={styles.ticketSummaryHeader}><Text style={styles.ticketSummaryTitle}>Ticket attendance</Text><Text style={styles.ticketSummaryMeta}>Purchased / checked in</Text></View>
@@ -102,8 +106,14 @@ export default function EventDetailScreen() {
       </Card>
     </> : null}
 
-    {account?.type === 'user' ? <>
-      {event.type === 'public' ? <>
+    {account?.type === 'user' && event.type === 'private' ? <>
+      {event.invite_url ? <RentalInviteButton url={event.invite_url} /> : null}
+      {event.registration?.qr_value ? <>
+        <Button title={showQr ? 'Hide check-in QR' : 'View check-in QR'} tone="secondary" onPress={() => setShowQr(value => !value)} />
+        {showQr ? <View style={styles.qr}><QRCode value={event.registration.qr_value} size={176} color="#111827" backgroundColor="white" /></View> : null}
+      </> : null}
+    </> : null}
+    {account?.type === 'user' && event.type === 'public' ? <>
         <SectionTitle title="Tickets" />
         <Card style={styles.ticketMenu}>
           <Pressable disabled={!!event.registration || !!event.availability?.driver?.sold_out} onPress={() => router.push({ pathname: '/event/[id]/checkout', params: { id: String(event.id) } })} style={({ pressed }) => [styles.ticketRow, pressed && styles.pressed, (event.registration || event.availability?.driver?.sold_out) && styles.ticketDisabled]}>
@@ -113,7 +123,6 @@ export default function EventDetailScreen() {
             <View style={styles.ticketIcon}><SymbolView name={{ ios: 'person.2.fill', android: 'person.2.fill', web: 'person.2.fill' } as any} tintColor={palette.accent} size={22} /></View><View style={styles.ticketCopy}><Text style={styles.ticketTitle}>Spectator admission</Text><Text style={ui.body}>{event.availability?.spectator?.sold_out ? 'Sold out' : `${money(event.prices.spectator)} · Buy for your guests`}</Text></View><Text style={styles.ticketAction}>{event.availability?.spectator?.sold_out ? 'Full' : 'Buy ›'}</Text>
           </Pressable>
         </Card>
-      </> : null}
       <SectionTitle title="Vendors onsite" />
       {event.vendors?.length ? <View style={styles.vendorGrid}>{event.vendors.map((vendor, index) => <Card key={`${vendor.id}-${index}`} style={styles.vendor}><View style={styles.vendorLogo}><Text style={styles.vendorInitial}>{vendor.business_name.slice(0, 2).toUpperCase()}</Text></View><Text numberOfLines={2} style={styles.vendorName}>{vendor.business_name}</Text></Card>)}</View> : <Empty title="No vendors announced" detail="Paid event vendors will appear here." />}
     </> : null}
@@ -121,6 +130,7 @@ export default function EventDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  qr: { alignSelf: 'center', backgroundColor: 'white', padding: 16, borderRadius: 10 },
   line: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 12, marginTop: 12, borderTopWidth: 1, borderTopColor: palette.line },
   value: { color: palette.ink, fontWeight: '900' },
   ticketSummary: { marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: palette.line },

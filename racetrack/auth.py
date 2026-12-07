@@ -1,4 +1,5 @@
 from datetime import date
+import re
 import secrets
 
 from flask import (
@@ -46,7 +47,8 @@ def enforce_automated_password_change():
         "auth.forgot_password", "auth.reset_password", "auth.password_reset_sent",
     }:
         return None
-    return redirect(url_for("auth.change_password"))
+    invite_next = request.path if request.endpoint == "user.private_rental_invite" else None
+    return redirect(url_for("auth.change_password", next=invite_next))
 
 
 def _safe_next_url(default_endpoint):
@@ -54,6 +56,13 @@ def _safe_next_url(default_endpoint):
     if target.startswith("/") and not target.startswith("//"):
         return target
     return url_for(default_endpoint)
+
+
+def _private_invite_next():
+    target = request.args.get("next", "")
+    if re.fullmatch(r"/user/private-rentals/invite/[A-Za-z0-9_.-]{1,250}", target):
+        return target
+    return None
 
 
 def _account_home(account):
@@ -172,7 +181,7 @@ def user_register():
             sent = send_user_login_email(
                 user,
                 plaintext_password,
-                url_for("auth.user_login", _external=True),
+                url_for("auth.user_login", next=_private_invite_next(), _external=True),
             )
         except Exception:
             current_app.logger.exception("Could not send new driver login email")
@@ -183,7 +192,7 @@ def user_register():
             return render_template("auth/register.html", form=form)
         db.session.commit()
         flash("Account created. A temporary password has been emailed to you.", "success")
-        return redirect(url_for("auth.user_login"))
+        return redirect(url_for("auth.user_login", next=_private_invite_next()))
     return render_template("auth/register.html", form=form)
 
 
@@ -264,7 +273,7 @@ def user_login():
                 if account.account_type == "admin":
                     session.pop("impersonate_track_id", None)
                 if account.must_change_password:
-                    return redirect(url_for("auth.change_password"))
+                    return redirect(url_for("auth.change_password", next=_private_invite_next()))
                 return redirect(_safe_next_url(_account_home(account)))
             if len(candidates) > 1:
                 flash("This email matches multiple accounts. Contact an administrator for help.", "error")
@@ -343,7 +352,7 @@ def change_password():
             db.session.commit()
             session["credential_version"] = credential_fingerprint(current_user)
             flash("Password updated. Welcome to Track Ops.", "success")
-            return redirect(url_for(_account_home(current_user)))
+            return redirect(_private_invite_next() or url_for(_account_home(current_user)))
     return render_template("auth/change_password.html", form=form)
 
 

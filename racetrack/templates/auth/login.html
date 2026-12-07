@@ -34,7 +34,7 @@
       {{ form.submit(class_='login-submit') }}
     </form>
 
-    <p class="login-account-prompt">Need an account? <a href="{{ url_for('auth.user_register') }}">Register as a driver</a> or <a href="{{ url_for('auth.vendor_register') }}">register a business</a>.</p>
+    <p class="login-account-prompt">Need an account? <a href="{{ url_for('auth.user_register', next=request.args.get('next')) }}">Register as a driver</a> or <a href="{{ url_for('auth.vendor_register') }}">register a business</a>.</p>
   </div>
 </section>
 {% endblock %}

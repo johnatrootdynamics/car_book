@@ -1,0 +1,25 @@
+{% if invite_url %}
+<section class="card">
+  <h3>Invite drivers</h3>
+  <p>Drivers with this link can sign up for free until the rental reaches its driver limit.</p>
+  <label for="private-rental-invite-link">Invite link</label>
+  <div class="inline">
+    <input type="text" id="private-rental-invite-link" value="{{ invite_url }}" readonly>
+    <button type="button" class="btn btn-secondary" id="copy-private-rental-invite">Copy link</button>
+  </div>
+  <small id="private-rental-invite-status" role="status"></small>
+</section>
+<script>
+  document.getElementById('copy-private-rental-invite')?.addEventListener('click', async () => {
+    const input = document.getElementById('private-rental-invite-link');
+    const status = document.getElementById('private-rental-invite-status');
+    try {
+      await navigator.clipboard.writeText(input.value);
+      status.textContent = 'Invite link copied.';
+    } catch {
+      input.select();
+      status.textContent = 'Copy the selected link.';
+    }
+  });
+</script>
+{% endif %}

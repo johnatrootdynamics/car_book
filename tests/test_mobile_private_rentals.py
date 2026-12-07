@@ -4,16 +4,17 @@ from datetime import datetime, time, timedelta
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from racetrack import csrf
+from racetrack.employee_routes import employee_bp
 from racetrack.mobile_api import _access_token, _local_today, mobile_api_bp
 from racetrack.models import (
-    Car, Employee, Event, EventRegistration, PrivateRentalBooking, PrivateRentalSlot,
-    Track, TrackPaymentMethod, User, db,
+    Car, DriverTicketOrder, DriverWaiver, Employee, Event, EventRegistration, PrivateRentalBooking,
+    PrivateRentalSlot, SocialPost, Track, TrackPaymentMethod, TrackWaiverTemplate, User, db,
 )
 from racetrack.services.demo_data_service import create_demo_track
-from test_browser_privacy import make_privacy_test_app
+from test_browser_privacy import PageMarkup, make_privacy_test_app
 
 
 class MobilePrivateRentalsTest(unittest.TestCase):
@@ -25,10 +26,12 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.app = make_privacy_test_app()
         csrf.exempt(mobile_api_bp)
         self.app.register_blueprint(mobile_api_bp)
+        self.app.register_blueprint(employee_bp)
         self.client = self.app.test_client()
         with self.app.app_context():
             self.today = _local_today()
             demo = create_demo_track(today=self.today)
+            self.demo_password = demo["password"]
             self.track_id = demo["track"].id
             driver = User.query.filter_by(email=demo["driver_email"]).one()
             staff = Employee.query.filter_by(email=demo["office_email"]).one()
@@ -103,6 +106,115 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         route = f"{self.route}/private-rentals"
         self.assertEqual(self.client.get(route).status_code, 401)
         self.assertEqual(self.client.get(route, headers=self.staff_headers).status_code, 403)
+
+    @patch("racetrack.user_routes._safe_send_email")
+    def test_invited_driver_registers_for_free_and_checks_in_with_their_own_qr(self, send_email):
+        host_id, invited_id = self.driver_ids
+        with self.app.app_context():
+            slot = self.slot("Private group day", 2)
+            slot.price_cents, slot.driver_limit = 0, 2
+            slot_id = slot.id
+            third_driver = User.query.filter(User.id.not_in(self.driver_ids)).first()
+            third_headers = {"Authorization": f"Bearer {_access_token(third_driver)}"}
+            third_car_id = Car.query.filter_by(user_id=third_driver.id).first().id
+            db.session.add(TrackWaiverTemplate(
+                track_id=self.track_id, title="Private day waiver", boldsign_template_id="fixture-waiver",
+                is_active=True, required_for_checkin=True,
+            ))
+            db.session.commit()
+
+        booked = self.client.post(f"{self.checkout}/slots/{slot_id}", headers=self.driver_headers, json={
+            "car_id": self.car_ids[0], "price_cents": 0, "payment_method": "other",
+        })
+        self.assertEqual(booked.status_code, 201, booked.json)
+        booking = booked.json["booking"]
+        event_id = booking["event_id"]
+        token = urlsplit(booking["invite_url"]).path.rsplit("/", 1)[1]
+        invite = f"{self.checkout}/invites/{token}"
+        event_route = f"{self.route}/{event_id}"
+        self.assertEqual(self.client.get(invite).status_code, 401)
+        self.assertEqual(self.client.get(invite, headers=self.staff_headers).status_code, 403)
+        self.assertEqual(self.client.get(invite + "X", headers=self.other_headers).status_code, 404)
+        self.assertEqual(self.client.get(event_route, headers=self.other_headers).status_code, 403)
+        details = self.client.get(invite, headers=self.other_headers).json
+        self.assertFalse(details["registered"])
+        self.assertEqual(details["event"]["availability"]["driver"]["remaining"], 1)
+        self.assertEqual({car["id"] for car in details["cars"]}, {self.car_ids[1]})
+        self.assertEqual(self.client.post(invite, headers=self.other_headers, json={"car_id": self.car_ids[0]}).status_code, 400)
+        self.assertEqual(self.client.post(invite, headers=self.other_headers, json={"car_id": self.car_ids[1]}).json, {"event_id": event_id})
+        self.assertEqual(self.client.post(invite, headers=self.other_headers, json={"car_id": self.car_ids[1]}).json, {"event_id": event_id})
+        extra = self.client.post(invite, headers=third_headers, json={"car_id": third_car_id})
+        self.assertEqual(extra.status_code, 409)
+        self.assertEqual(extra.json["error"], "rental_full")
+
+        invited_event = self.client.get(event_route, headers=self.other_headers).json["event"]
+        self.assertIsNone(invited_event["invite_url"])
+        code = invited_event["registration"]["ticket_code"]
+        host_event = self.client.get(event_route, headers=self.driver_headers).json["event"]
+        self.assertEqual(host_event["invite_url"], booking["invite_url"])
+        self.assertNotEqual(code, host_event["registration"]["ticket_code"])
+        events = self.client.get(self.route, headers=self.other_headers).json["events"]
+        self.assertIn(event_id, [event["id"] for event in events])
+        tickets = self.client.get("/api/v1/mobile/driver/tickets", headers=self.other_headers).json["tickets"]
+        self.assertEqual([ticket["ticket_type"] for ticket in tickets if ticket["code"] == code], ["Private day entry"])
+
+        checkin = f"/api/v1/mobile/staff/tickets/{code}/check-in"
+        response = self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id})
+        self.assertEqual(response.json["error"], "waiver_required")
+        with self.app.app_context():
+            waiver = DriverWaiver.query.filter_by(event_id=event_id, driver_id=invited_id).one()
+            waiver.status = "signed"
+            db.session.commit()
+            self.assertEqual(DriverTicketOrder.query.filter_by(event_id=event_id).count(), 0)
+            self.assertEqual(SocialPost.query.filter_by(event_id=event_id).count(), 0)
+            self.assertEqual({r.user_id for r in EventRegistration.query.filter_by(event_id=event_id)}, {host_id, invited_id})
+        admitted = self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id})
+        self.assertEqual(admitted.status_code, 200, admitted.json)
+        self.assertEqual(admitted.json["ticket"]["state"], "used")
+        self.assertEqual(self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id}).json["error"], "ticket_already_used")
+        send_email.assert_called_once()
+
+    @patch("racetrack.user_routes._safe_send_email")
+    def test_web_invitation_survives_sign_in_and_required_password_change(self, send_email):
+        email = "private-day-guest@example.com"
+        with self.app.app_context():
+            slot = self.slot("Unlisted reservation", 2)
+            slot.price_cents = 0
+            slot_id = slot.id
+            invitee = db.session.get(User, self.driver_ids[1])
+            invitee.email = email
+            invitee.must_change_password = True
+            db.session.commit()
+        booking = self.client.post(f"{self.checkout}/slots/{slot_id}", headers=self.driver_headers, json={
+            "car_id": self.car_ids[0], "price_cents": 0, "payment_method": "other",
+        }).json["booking"]
+        invitation_path = urlsplit(booking["invite_url"]).path
+        web = self.app.test_client()
+        origin = "https://localhost"
+
+        def submit(path, **data):
+            page = web.get(path, base_url=origin)
+            token = PageMarkup(page.get_data(as_text=True)).csrf_token
+            self.assertIsNotNone(token, (path, page.status_code))
+            return web.post(path, base_url=origin, headers={"Referer": origin + path}, data={**data, "csrf_token": token})
+
+        landing = web.get(invitation_path, base_url=origin)
+        self.assertEqual(landing.status_code, 200)
+        self.assertNotIn(b"Unlisted reservation", landing.data)
+        self.assertEqual(landing.headers["Referrer-Policy"], "no-referrer")
+        login = submit(f"/login?{urlencode({'next': invitation_path})}", email=email, password=self.demo_password)
+        self.assertEqual(urlsplit(login.location).path, "/change-password")
+        self.assertIn("next=", login.location)
+        password = "Local-Test-Invite-Passphrase"
+        changed = submit(login.location, new_password=password, confirm_password=password)
+        self.assertEqual(changed.location, invitation_path)
+        joined = submit(invitation_path, car_id=self.car_ids[1])
+        self.assertEqual(joined.location, f"/user/events/{booking['event_id']}")
+        details = web.get(joined.location, base_url=origin)
+        self.assertIn(b"check-in QR code", details.data)
+        self.assertNotIn(b"Rental total", details.data)
+        self.assertNotIn(b"Copy link", details.data)
+        send_email.assert_called_once()
 
     def test_office_can_publish_dates_across_months_and_review_skipped_conflicts(self):
         next_month = (self.today.replace(day=1) + timedelta(days=62)).replace(day=1)
@@ -239,6 +351,7 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertEqual(started.status_code, 201, started.json)
         booking = started.json["booking"]
         self.assertEqual(booking["status"], "pending")
+        self.assertIsNone(booking["invite_url"])
         self.assertIsNone(booking["event_id"])
         self.assertEqual(create.call_args.kwargs["api_key"], "test-key")
         self.assertEqual(self.client.post(route, headers=self.driver_headers, json=checkout).json, started.json)
@@ -263,6 +376,7 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertEqual(callback_response.location, f"{started.json['return_url']}?booking_id={booking['id']}")
         confirmed = self.client.get(status, headers=self.driver_headers).json["booking"]
         self.assertEqual(confirmed["status"], "confirmed")
+        self.assertIn("/private-rentals/invite/", confirmed["invite_url"])
         self.assertIsInstance(confirmed["event_id"], int)
         self.assertEqual(self.client.get(callback).status_code, 302)
         self.assertEqual(retrieve.call_count, 2)

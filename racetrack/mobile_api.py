@@ -113,12 +113,17 @@ from .services.ticket_service import (
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states
 from .services.rental_service import (
+    RentalInviteError,
     active_bookings_by_slot,
     booking_is_active,
+    confirmed_private_rental,
     create_rental_hold,
     event_conflicts_with_rental_slot,
     lock_rental_booking,
+    private_rental_event_for_invite,
+    private_rental_invite_url,
     rental_availability_conflicts,
+    rental_invite_open,
     rental_month_context,
     slot_conflicts_with_event,
     slot_conflicts_with_slot,
@@ -2499,7 +2504,10 @@ def driver_events():
     events = (
         Event.query.filter(
             Event.event_date >= _local_today(),
-            or_(Event.event_type == "public", Event.private_owner_user_id == user.id),
+            or_(
+                Event.event_type == "public", Event.private_owner_user_id == user.id,
+                db.session.query(EventRegistration.id).filter_by(event_id=Event.id, user_id=user.id).exists(),
+            ),
         )
         .order_by(Event.event_date.asc(), Event.event_start_time.asc())
         .all()
@@ -2568,6 +2576,7 @@ def _driver_rental_booking(booking):
         "car": _car_payload(booking.car),
         "can_resume": status == "pending" and bool(booking.provider_checkout_url),
         "failure_reason": booking.failure_reason,
+        "invite_url": private_rental_invite_url(booking.event, booking.user_id) if status == "confirmed" and booking.event else None,
     }
 
 
@@ -2710,15 +2719,47 @@ def driver_rental_payment_return(booking_id):
     return redirect(f"{_driver_rental_return_url(booking)}?{urlencode({'booking_id': booking.id})}")
 
 
+@mobile_api_bp.route("/driver/private-rentals/invites/<token>", methods=["GET", "POST"])
+@mobile_login_required("user")
+def driver_private_rental_invite(token):
+    user = g.mobile_user
+    if request.method == "POST":
+        from .user_routes import register_private_rental_guest
+
+        body = request.get_json(silent=True)
+        car_id = body.get("car_id") if isinstance(body, dict) else None
+        try:
+            event = register_private_rental_guest(token, user, car_id)
+        except RentalInviteError as error:
+            db.session.rollback()
+            return _json_error(str(error), error.status, error.code)
+        return jsonify({"event_id": event.id})
+
+    event = private_rental_event_for_invite(token)
+    if not event:
+        return _json_error("This private day invitation is invalid.", 404, "invalid_invite")
+    registered = EventRegistration.query.filter_by(event_id=event.id, user_id=user.id).first() is not None
+    if not registered and not rental_invite_open(event):
+        return _json_error("This private day has ended.", 410, "invite_expired")
+    cars = Car.query.filter_by(user_id=user.id).order_by(Car.created_at.desc()).all()
+    return jsonify({
+        "event": _event_payload(event, include_availability=True),
+        "cars": [_car_payload(car) for car in cars],
+        "registered": registered,
+    })
+
+
 @mobile_api_bp.get("/driver/events/<int:event_id>")
 @mobile_login_required("user")
 def driver_event(event_id):
     user = g.mobile_user
     event = db.get_or_404(Event, event_id)
-    if event.event_type == "private" and event.private_owner_user_id != user.id:
+    registration = EventRegistration.query.filter_by(event_id=event.id, user_id=user.id).first()
+    if event.event_type == "private" and event.private_owner_user_id != user.id and not registration:
         return _json_error("That private event is not available to this account.", 403, "forbidden")
     result = _event_payload(event, include_availability=True)
-    registration = EventRegistration.query.filter_by(event_id=event.id, user_id=user.id).first()
+    if event.event_type == "private":
+        result["invite_url"] = private_rental_invite_url(event, user.id)
     result["registration"] = (
         {
             "checked_in_at": _iso(registration.checked_in_at),
@@ -2728,6 +2769,8 @@ def driver_event(event_id):
         if registration
         else None
     )
+    if registration and event.event_date >= _local_today() and confirmed_private_rental(event):
+        result["registration"]["qr_value"] = ticket_verification_url(registration.checkin_code)
     vendor_items = (
         SpectatorOrderItem.query.join(SpectatorOrder)
         .filter(
@@ -3837,6 +3880,24 @@ def driver_tickets():
                 "wallet": wallet_links_for_ticket(registration.checkin_code),
             }
         )
+    paid_codes = {ticket["code"] for ticket in tickets}
+    private_registrations = (
+        EventRegistration.query.join(Event)
+        .join(PrivateRentalBooking, PrivateRentalBooking.event_id == Event.id)
+        .filter(
+            EventRegistration.user_id == user.id, Event.event_type == "private", Event.event_date >= _local_today(),
+            PrivateRentalBooking.user_id == Event.private_owner_user_id,
+            PrivateRentalBooking.status == "confirmed", PrivateRentalBooking.payment_status == "paid",
+        )
+        .all()
+    )
+    for registration in private_registrations:
+        if registration.checkin_code not in paid_codes:
+            tickets.append({
+                "kind": "driver", "code": registration.checkin_code, "ticket_type": "Private day entry",
+                "event": _event_payload(registration.event), "checked_in_at": _iso(registration.checked_in_at),
+                "qr_value": ticket_verification_url(registration.checkin_code), "wallet": {},
+            })
     spectator_items = (
         SpectatorOrderItem.query.join(SpectatorOrder)
         .join(Event, Event.id == SpectatorOrderItem.event_id)
@@ -6228,12 +6289,12 @@ def _spectator_state(item):
 
 
 def _driver_state(registration, order):
-    paid = order and payment_is_confirmed(
+    paid = confirmed_private_rental(registration.event) or (order and payment_is_confirmed(
         order.payment_status,
         order.payment_method,
         order.amount_cents,
         order.provider_transaction_id,
-    )
+    ))
     return "unpaid" if not paid else ("used" if registration.checked_in_at else "valid")
 
 
@@ -6411,6 +6472,12 @@ def staff_ticket_check_in(raw_code):
         return _json_error("Payment has not been confirmed for this driver ticket.", 409, "unpaid_ticket")
     if state == "used":
         return _json_error("STOP — this ticket was already used.", 409, "ticket_already_used")
+    if registration.event.event_type == "private":
+        from .waiver_routes import get_required_waiver_status
+
+        waiver_state, _ = get_required_waiver_status(employee.track_id, registration.user_id, registration.event_id)
+        if waiver_state not in {"signed", "not_required"}:
+            return _json_error("The driver must complete the required waiver before check-in.", 409, "waiver_required")
     registration.checked_in_at = now
     registration.checked_in_by_employee_id = employee.id
     db.session.commit()

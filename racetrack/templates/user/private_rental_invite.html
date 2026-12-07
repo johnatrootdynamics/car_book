@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="private-event-page">
+  <header class="settings-focused-header">
+    <div><span>Private day invitation</span><h2>{{ event.event_name if event else 'Join a private track day' }}</h2></div>
+  </header>
+  <section class="card narrow">
+    {% if error %}<p role="alert" class="field-error">{{ error }}</p>{% endif %}
+    {% if event %}
+      <p>{{ event.track.name }} · {{ event.event_date.strftime('%A, %B %-d, %Y') }}</p>
+      <p>Driver entry is included in the rental. Your usual waiver and check-in still apply.</p>
+      {% if availability.sold_out %}
+        <p>This private day has reached its driver limit.</p>
+      {% elif cars %}
+        <form method="post" class="form-grid">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label for="invite-car">Your vehicle</label>
+          <select name="car_id" id="invite-car" required>
+            {% for car in cars %}<option value="{{ car.id }}">{{ car.car_year }} {{ car.make }} {{ car.model }}</option>{% endfor %}
+          </select>
+          <button type="submit" class="btn">Join private day</button>
+        </form>
+      {% else %}
+        <a class="btn" href="{{ url_for('user.car_new', invite=token) }}">Add a vehicle</a>
+      {% endif %}
+      <p><a href="trackops://private-rentals/invite/{{ token }}">Open in Track Ops</a></p>
+    {% elif token is defined %}
+      <p>Sign in with a driver account to use this invitation. Your entry is included in the rental.</p>
+      <div class="inline">
+        <a class="btn" href="trackops://private-rentals/invite/{{ token }}">Open in Track Ops</a>
+        {% if needs_driver_account %}
+          <a class="btn btn-secondary" href="{{ url_for('auth.logout') }}">Sign out to switch accounts</a>
+        {% else %}
+          <a class="btn btn-secondary" href="{{ url_for('auth.user_login', next=request.path) }}">Sign in on the web</a>
+          <a href="{{ url_for('auth.user_register', next=request.path) }}">Create a driver account</a>
+        {% endif %}
+      </div>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

@@ -92,7 +92,7 @@
           <div><dt>Driver</dt><dd>{{ driver_registration.user.first_name }} {{ driver_registration.user.last_name }}</dd></div>
           <div><dt>Vehicle</dt><dd>{{ driver_registration.car.car_year }} {{ driver_registration.car.make }} {{ driver_registration.car.model }}</dd></div>
           <div><dt>Ticket</dt><dd>Driver admission</dd></div>
-          <div><dt>Order</dt><dd>DR-{{ '%06d'|format(driver_order.id) }}</dd></div>
+          {% if driver_order %}<div><dt>Order</dt><dd>DR-{{ '%06d'|format(driver_order.id) }}</dd></div>{% endif %}
           <div><dt>Code</dt><dd><code>{{ driver_registration.checkin_code }}</code></dd></div>
         </dl>
         <form method="post" action="{{ url_for('employee.driver_checkin', event_id=driver_registration.event_id, registration_id=driver_registration.id) }}">

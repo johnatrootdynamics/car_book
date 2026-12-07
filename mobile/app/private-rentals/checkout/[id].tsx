@@ -3,6 +3,7 @@ import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { RentalInviteButton } from '@/components/RentalInviteButton';
 import { Button, Card, Empty, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { eventDate, money, timeLabel } from '@/lib/format';
 import { palette } from '@/lib/theme';
@@ -18,6 +19,7 @@ type Booking = {
   amount: number;
   can_resume: boolean;
   failure_reason?: string | null;
+  invite_url?: string | null;
 };
 
 type CheckoutDetails = {
@@ -125,6 +127,7 @@ export default function PrivateRentalCheckoutScreen() {
     {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
     {confirmed ? <>
       <Card style={styles.success}><Text style={styles.successText}>Your private day is booked.</Text><Text style={ui.body}>{booking.car.label}</Text></Card>
+      {booking.invite_url ? <RentalInviteButton url={booking.invite_url} /> : null}
       <Button title="View booked event" onPress={() => router.replace(`/event/${booking.event_id}`)} />
     </> : activeHold ? <>
       <Card style={styles.summary}>
@@ -137,6 +140,7 @@ export default function PrivateRentalCheckoutScreen() {
       <Empty title={booking.status === 'expired' ? 'Rental hold expired' : 'Booking incomplete'} detail={booking.failure_reason || 'Refresh to see if this time is still available.'} />
       <Button title="Refresh availability" onPress={reload} />
     </> : <>
+      <Text style={ui.body}>After you book, you can invite other drivers to join for free within your rental’s driver limit.</Text>
       <SectionTitle title="Primary vehicle" />
       {cars.length ? <Card style={styles.options}>{cars.map((car, index) => <Choice
         key={car.id} label={car.label} selected={carId === car.id} divided={index > 0} onPress={() => setCarId(car.id)}

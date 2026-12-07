@@ -1,12 +1,71 @@
 from calendar import Calendar
 from datetime import date, datetime, timedelta
+from hashlib import sha256
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from flask import current_app, url_for
+from itsdangerous import BadData, URLSafeSerializer
 from sqlalchemy import and_, or_
 
 from ..models import Event, PrivateRentalBooking, PrivateRentalSlot, db
 
 
 BOOKING_HOLD_MINUTES = 35
+
+
+class RentalInviteError(ValueError):
+    def __init__(self, message, code, status):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+
+
+def confirmed_private_rental(event):
+    if event.event_type != "private" or not event.private_owner_user_id:
+        return None
+    return PrivateRentalBooking.query.filter_by(
+        event_id=event.id, user_id=event.private_owner_user_id, status="confirmed", payment_status="paid",
+    ).first()
+
+
+def rental_invite_open(event):
+    try:
+        timezone = ZoneInfo(current_app.config.get("TRACK_TIMEZONE") or "America/New_York")
+    except ZoneInfoNotFoundError:
+        timezone = ZoneInfo("UTC")
+    now = datetime.now(timezone)
+    return event.event_date > now.date() or (
+        event.event_date == now.date() and (event.event_end_time is None or now.time() < event.event_end_time)
+    )
+
+
+def _rental_invite_serializer():
+    return URLSafeSerializer(
+        current_app.secret_key, salt="private-rental-driver-invite", signer_kwargs={"digest_method": sha256},
+    )
+
+
+def private_rental_invite_url(event, user_id):
+    if event.private_owner_user_id != user_id or not rental_invite_open(event) or not confirmed_private_rental(event):
+        return None
+    token = _rental_invite_serializer().dumps([event.id, user_id])
+    path = url_for("user.private_rental_invite", token=token)
+    base = (current_app.config.get("APP_BASE_URL") or "").rstrip("/")
+    return f"{base}{path}" if base else url_for("user.private_rental_invite", token=token, _external=True)
+
+
+def private_rental_event_for_invite(token, *, for_update=False):
+    try:
+        event_id, host_id = _rental_invite_serializer().loads(token)
+        if type(event_id) is not int or type(host_id) is not int:
+            return None
+    except (BadData, TypeError, ValueError):
+        return None
+    query = Event.query.filter_by(id=event_id, private_owner_user_id=host_id, event_type="private")
+    if for_update:
+        query = query.populate_existing().with_for_update()
+    event = query.first()
+    return event if event and confirmed_private_rental(event) else None
 
 
 def rental_month_context(raw_month=None, today=None):

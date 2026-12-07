@@ -7,7 +7,7 @@
 <div class="spectator-detail-page event-owned-page">
   <nav class="spectator-detail-nav" aria-label="Event navigation">
     <a href="{{ url_for('user.dashboard') }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> Dashboard</a>
-    <a class="btn btn-secondary btn-sm" href="{{ url_for('user.event_detail', event_id=event.id) }}"><i class="bi bi-ticket-perforated" aria-hidden="true"></i> Buy more tickets</a>
+    <a class="btn btn-secondary btn-sm" href="{{ url_for('user.event_detail', event_id=event.id) }}"><i class="bi bi-ticket-perforated" aria-hidden="true"></i> {{ 'Private day details' if event.event_type == 'private' else 'Buy more tickets' }}</a>
   </nav>
 
   <header class="event-owned-header">
@@ -54,6 +54,7 @@
       </aside>
     {% endif %}
   </header>
+  {% include 'user/_private_rental_share.html' %}
 
   <nav class="event-hub-nav" aria-label="Event sections">
     {% if driver_event_status %}<a href="#event-status"><i class="bi bi-check2-circle" aria-hidden="true"></i> Status</a>{% endif %}

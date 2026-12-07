@@ -1,5 +1,5 @@
 import * as AppleAuthentication from 'expo-apple-authentication';
-import { Redirect, router } from 'expo-router';
+import { Redirect, router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -11,6 +11,7 @@ import { palette, shadow } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
 
 export default function LoginScreen() {
+  const { rentalInvite } = useLocalSearchParams<{ rentalInvite?: string }>();
   const { account, loading, signIn, signInWithApple, signInWithGoogle, socialProviders } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -19,10 +20,15 @@ export default function LoginScreen() {
   const [providers, setProviders] = useState({ apple: Platform.OS === 'ios', google: false });
   const website = WEBSITE_URL;
   useEffect(() => { socialProviders().then(setProviders).catch(() => undefined); }, [socialProviders]);
-  if (!loading && account) return <Redirect href={account.must_change_password ? '/change-password' : '/(tabs)'} />;
+  const destination = (signedIn: NonNullable<typeof account>) => {
+    if (signedIn.must_change_password) return { pathname: '/change-password' as const, params: { rentalInvite } };
+    if (rentalInvite && signedIn.type === 'user') return { pathname: '/private-rentals/invite/[token]' as const, params: { token: rentalInvite } };
+    return '/(tabs)' as const;
+  };
+  if (!loading && account) return <Redirect href={destination(account)} />;
 
   const finishSignIn = (nextAccount: typeof account) => {
-    if (nextAccount) router.replace(nextAccount.must_change_password ? '/change-password' : '/(tabs)');
+    if (nextAccount) router.replace(destination(nextAccount));
   };
 
   const submit = async () => {

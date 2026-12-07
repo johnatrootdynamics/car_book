@@ -79,10 +79,14 @@ from .services.payment_service import (
     verify_paypal_webhook_signature,
 )
 from .services.rental_service import (
+    RentalInviteError,
     active_bookings_by_slot,
     booking_is_active,
     create_rental_hold,
     lock_rental_booking,
+    private_rental_event_for_invite,
+    private_rental_invite_url,
+    rental_invite_open,
     rental_month_context,
 )
 from .services.run_service import expire_stale_track_states
@@ -91,6 +95,7 @@ from .services.ticket_service import (
     ensure_order_ticket_codes,
     generate_driver_ticket_code,
     generate_ticket_code,
+    ticket_verification_url,
 )
 from .services.waiver_service import required_waiver_template_for_event
 
@@ -761,10 +766,7 @@ def _default_track_class_name(track_id):
     return next((option.name for option in options if option.name == "C"), options[0].name)
 
 
-def _create_driver_post_purchase_steps(driver_ticket_order):
-    event = driver_ticket_order.event
-    user = driver_ticket_order.buyer
-    car = driver_ticket_order.car
+def _ensure_event_registration(event, user, car):
     if not car.static_qr_code:
         car.static_qr_code = _generate_car_qr_code()
 
@@ -785,6 +787,14 @@ def _create_driver_post_purchase_steps(driver_ticket_order):
             track_id=event.track_id, user_id=user.id,
             driver_class=_default_track_class_name(event.track_id),
         ))
+    return reg
+
+
+def _create_driver_post_purchase_steps(driver_ticket_order):
+    event = driver_ticket_order.event
+    user = driver_ticket_order.buyer
+    car = driver_ticket_order.car
+    reg = _ensure_event_registration(event, user, car)
 
     if event.event_type != "private" and not SocialPost.query.filter_by(event_registration_id=reg.id).first():
         db.session.add(
@@ -934,6 +944,28 @@ def _finalize_private_rental_booking(booking, transaction_id=None):
     _ensure_driver_event_waivers(event, booking.buyer)
     db.session.commit()
     _safe_send_email(send_private_rental_confirmation, booking)
+    return event
+
+
+def register_private_rental_guest(token, driver, car_id):
+    event = private_rental_event_for_invite(token, for_update=True)
+    if not event:
+        raise RentalInviteError("This private day invitation is invalid.", "invalid_invite", 404)
+    registrations = EventRegistration.query.filter_by(event_id=event.id).with_for_update().all()
+    if any(registration.user_id == driver.id for registration in registrations):
+        return event
+    if not rental_invite_open(event):
+        raise RentalInviteError("This private day has ended.", "invite_expired", 410)
+    if event.driver_capacity and len(registrations) >= event.driver_capacity:
+        raise RentalInviteError("This private day has reached its driver limit.", "rental_full", 409)
+    car = None
+    if type(car_id) is int:
+        car = Car.query.filter_by(id=car_id, user_id=driver.id).with_for_update(read=True).first()
+    if not car:
+        raise RentalInviteError("Choose a vehicle from your garage.", "invalid_vehicle", 400)
+    _ensure_event_registration(event, driver, car)
+    _ensure_driver_event_waivers(event, driver)
+    db.session.commit()
     return event
 
 
@@ -1307,7 +1339,7 @@ def private_rental_book(slot_id):
     if booking.amount_cents <= 0:
         event = _finalize_private_rental_booking(booking)
         flash("Your private track rental is confirmed.", "success")
-        return redirect(url_for("user.event_schedule", event_id=event.id))
+        return redirect(url_for("user.event_detail", event_id=event.id))
 
     success_endpoint = (
         "user.private_rental_paypal_return" if payment_method == "paypal"
@@ -1340,7 +1372,7 @@ def private_rental_booking_success(booking_id):
     ).first_or_404()
     if booking.status == "confirmed" and booking.event_id:
         flash("Your private track rental is confirmed and added to your dashboard.", "success")
-        return redirect(url_for("user.dashboard"))
+        return redirect(url_for("user.event_detail", event_id=booking.event_id))
     flash("Payment is processing. Your rental remains held while confirmation completes.", "success")
     return redirect(
         url_for(
@@ -1380,6 +1412,57 @@ def private_rental_booking_release(booking_id):
     )
 
 
+@user_bp.route("/private-rentals/invite/<token>", methods=["GET", "POST"])
+def private_rental_invite(token):
+    event = private_rental_event_for_invite(token)
+    is_driver = current_user.is_authenticated and getattr(current_user, "account_type", None) == "user"
+    if not event:
+        return render_template("user/private_rental_invite.html", event=None, error="This invitation is invalid."), 404
+    if is_driver and EventRegistration.query.filter_by(event_id=event.id, user_id=current_user.id).first():
+        return redirect(url_for("user.event_detail", event_id=event.id))
+    if not rental_invite_open(event):
+        return render_template("user/private_rental_invite.html", event=None, error="This private day has ended."), 410
+
+    error = None
+    status = 200
+    if request.method == "POST" and is_driver:
+        try:
+            accepted = register_private_rental_guest(token, current_user, request.form.get("car_id", type=int))
+        except RentalInviteError as caught:
+            db.session.rollback()
+            error, status = str(caught), caught.status
+        else:
+            flash("You’re signed up for the private day.", "success")
+            return redirect(url_for("user.event_detail", event_id=accepted.id))
+    elif request.method == "POST":
+        return redirect(url_for("auth.user_login", next=request.path))
+
+    cars = Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all() if is_driver else []
+    response = current_app.make_response((render_template(
+        "user/private_rental_invite.html", event=event if is_driver else None, error=error,
+        token=token, cars=cars, needs_driver_account=current_user.is_authenticated and not is_driver,
+        availability=ticket_availability(event, "driver") if is_driver else None,
+    ), status))
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+@user_bp.route("/events/<int:event_id>/private-checkin-qr.png")
+@login_required
+def private_rental_checkin_qr(event_id):
+    guard = require_user()
+    if guard:
+        return guard
+    registration = EventRegistration.query.join(Event).filter(
+        Event.id == event_id, Event.event_type == "private", EventRegistration.user_id == current_user.id,
+    ).first_or_404()
+    return Response(
+        code_qr_png(ticket_verification_url(registration.checkin_code)),
+        mimetype="image/png", headers={"Cache-Control": "private, no-store"},
+    )
+
+
 @user_bp.route("/inspection-qr.png")
 @login_required
 def inspection_qr_image():
@@ -1411,12 +1494,13 @@ def _event_detail_response(event_id):
         ).first()
         if not registration and event.private_owner_user_id != current_user.id:
             return "Event not found", 404
-        booking = PrivateRentalBooking.query.filter_by(event_id=event.id).first()
+        booking = PrivateRentalBooking.query.filter_by(event_id=event.id, user_id=current_user.id).first()
         return render_template(
             "user/private_event_detail.html",
             event=event,
             registration=registration,
             booking=booking,
+            invite_url=private_rental_invite_url(event, current_user.id),
             money=_money,
         )
     if event.event_date < date.today():
@@ -1510,7 +1594,7 @@ def change_event_vehicle(event_id):
     registration = EventRegistration.query.filter_by(
         event_id=event.id, user_id=current_user.id,
     ).with_for_update().first_or_404()
-    if not driver_already_has_ticket(event.id, current_user.id):
+    if event.event_type != "private" and not driver_already_has_ticket(event.id, current_user.id):
         return "A driver ticket is required.", 403
     if _vehicle_change_locked(event, registration):
         flash("Vehicle changes are closed after check-in, inspection, or the event date. Please contact track staff.", "error")
@@ -1613,6 +1697,7 @@ def event_hub(event_id):
         driver_event_status=driver_event_status,
         event_schedule_context=event_schedule_context,
         event_live_context=_attendee_live_context(event),
+        invite_url=private_rental_invite_url(event, current_user.id) if event.event_type == "private" else None,
         vehicle_change_allowed=bool(registration and not _vehicle_change_locked(event, registration)),
         driver_cars=(Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all() if registration else []),
         lineup_lanes=(EventLineupLane.query.filter_by(event_id=event.id).order_by(
@@ -1651,7 +1736,8 @@ def spectator_events():
     visible_event_filter = Event.event_type == "public"
     if current_user.is_authenticated and getattr(current_user, "account_type", None) == "user":
         visible_event_filter = or_(
-            Event.event_type == "public", Event.private_owner_user_id == current_user.id
+            Event.event_type == "public", Event.private_owner_user_id == current_user.id,
+            db.session.query(EventRegistration.id).filter_by(event_id=Event.id, user_id=current_user.id).exists(),
         )
     calendar_events_query = Event.query.join(Track, Track.id == Event.track_id).filter(
         visible_event_filter,
@@ -3342,6 +3428,9 @@ def car_new():
         db.session.add(post)
         db.session.commit()
         flash("Car added.", "success")
+        invite_token = request.args.get("invite", "")
+        if invite_token and private_rental_event_for_invite(invite_token):
+            return redirect(url_for("user.private_rental_invite", token=invite_token))
         return redirect(url_for("user.dashboard"))
     return render_template("user/car_form.html", form=form, title="Add Car", car=None)
 
@@ -3626,7 +3715,11 @@ def cancel_signup(event_id):
     guard = require_user()
     if guard:
         return guard
-    reg = EventRegistration.query.filter_by(event_id=event_id, user_id=current_user.id).first_or_404()
+    event = Event.query.filter_by(id=event_id).with_for_update().first_or_404()
+    reg = EventRegistration.query.filter_by(event_id=event_id, user_id=current_user.id).with_for_update().first_or_404()
+    if event.event_type == "private" and (event.private_owner_user_id == current_user.id or reg.checked_in_at):
+        flash("Contact the track office to change this private day registration.", "error")
+        return redirect(url_for("user.event_detail", event_id=event.id))
     post = SocialPost.query.filter_by(event_registration_id=reg.id).first()
     if post:
         db.session.delete(post)
