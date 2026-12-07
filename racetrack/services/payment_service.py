@@ -300,9 +300,10 @@ def create_rfid_stripe_checkout_session(stripe_client, order, success_url, cance
     )
 
 
-def create_private_rental_stripe_checkout_session(stripe_client, booking, success_url, cancel_url):
+def create_private_rental_stripe_checkout_session(stripe_client, booking, success_url, cancel_url, *, api_key):
     slot = booking.slot
     session = stripe_client.checkout.Session.create(
+        api_key=api_key,
         mode="payment",
         expires_at=int(time()) + 1860,
         line_items=[

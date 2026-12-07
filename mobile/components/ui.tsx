@@ -6,13 +6,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { palette, shadow } from '@/lib/theme';
 import { BrandLogo } from '@/components/BrandLogo';
 
-export function Screen({ children, scroll = true, showBrand = false }: PropsWithChildren<{ scroll?: boolean; showBrand?: boolean }>) {
+export function Screen({ children, scroll = true, showBrand = false, header }: PropsWithChildren<{ scroll?: boolean; showBrand?: boolean; header?: ReactNode }>) {
   const segments = useSegments();
   const firstSegment = String(segments[0] || '');
   const ownsTopSafeArea = !firstSegment || firstSegment === '(tabs)' || firstSegment === 'login' || firstSegment === 'change-password';
   const brand = showBrand ? <View style={styles.brandBar}><BrandLogo width={190} /></View> : null;
-  const content = scroll ? <ScrollView contentContainerStyle={styles.content}>{brand}{children}</ScrollView> : <View style={styles.content}>{brand}{children}</View>;
-  return <SafeAreaView edges={ownsTopSafeArea ? ['top'] : []} style={styles.screen}>{content}</SafeAreaView>;
+  const contentStyle = [styles.content, header ? styles.contentWithHeader : null];
+  const content = scroll ? <ScrollView contentContainerStyle={contentStyle}>{brand}{children}</ScrollView> : <View style={contentStyle}>{brand}{children}</View>;
+  return <SafeAreaView edges={ownsTopSafeArea ? ['top'] : []} style={styles.screen}>
+    {header ? <View style={styles.screenHeader}>{header}</View> : null}
+    {content}
+  </SafeAreaView>;
 }
 
 export function Hero({ eyebrow, title, subtitle }: { eyebrow?: string; title: string; subtitle?: string }) {
@@ -62,8 +66,10 @@ export const ui = StyleSheet.create({
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.canvas },
+  screenHeader: { paddingTop: 4, paddingHorizontal: 18 },
   brandBar: { paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: palette.line },
   content: { flexGrow: 1, padding: 18, paddingBottom: 36, gap: 16 },
+  contentWithHeader: { paddingTop: 10 },
   hero: { backgroundColor: palette.navy, borderRadius: 8, borderLeftWidth: 3, borderLeftColor: palette.primary, padding: 22, minHeight: 142, justifyContent: 'flex-end', ...shadow },
   eyebrow: { color: palette.accent, fontSize: 12, fontWeight: '800', letterSpacing: 1.3, marginBottom: 8, textTransform: 'uppercase' },
   heroTitle: { color: 'white', fontSize: 28, lineHeight: 32, fontWeight: '900' },

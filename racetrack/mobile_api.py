@@ -114,7 +114,10 @@ from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states
 from .services.rental_service import (
     active_bookings_by_slot,
+    booking_is_active,
+    create_rental_hold,
     event_conflicts_with_rental_slot,
+    lock_rental_booking,
     rental_month_context,
     slot_conflicts_with_event,
     slot_conflicts_with_slot,
@@ -375,10 +378,10 @@ def _mobile_social_code(account):
     return raw_code
 
 
-def _mobile_callback_url(endpoint):
-    path = url_for(endpoint)
+def _mobile_callback_url(endpoint, **values):
+    path = url_for(endpoint, **values)
     configured_base = (current_app.config.get("APP_BASE_URL") or "").rstrip("/")
-    return f"{configured_base}{path}" if configured_base else url_for(endpoint, _external=True)
+    return f"{configured_base}{path}" if configured_base else url_for(endpoint, _external=True, **values)
 
 
 def _reset_email(account, plaintext_password):
@@ -2512,6 +2515,192 @@ def driver_events():
     return jsonify({"events": payload})
 
 
+@mobile_api_bp.get("/driver/events/private-rentals")
+@mobile_login_required("user")
+def driver_private_rentals():
+    today = _local_today()
+    slots = (
+        PrivateRentalSlot.query.options(selectinload(PrivateRentalSlot.track))
+        .filter(
+            PrivateRentalSlot.is_active.is_(True),
+            PrivateRentalSlot.slot_date >= today,
+        )
+        .order_by(PrivateRentalSlot.slot_date, PrivateRentalSlot.start_time, PrivateRentalSlot.id)
+        .all()
+    )
+    bookings = active_bookings_by_slot([slot.id for slot in slots])
+    rentals = []
+    for slot in slots:
+        booking = bookings.get(slot.id)
+        if booking and (booking.user_id != g.mobile_user.id or booking.status == "confirmed"):
+            continue
+        rentals.append(_driver_rental_slot(slot, booking))
+    return jsonify({"today": today.isoformat(), "rentals": rentals})
+
+
+def _driver_rental_slot(slot, booking):
+    return {
+        **_rental_slot_details(slot),
+        "track": {"id": slot.track_id, "name": slot.track.name},
+        "status": "booked" if booking and booking.event_id else "held" if booking else "open",
+    }
+
+
+def _driver_rental_booking(booking):
+    status = booking.status
+    if status == "pending" and not booking_is_active(booking):
+        status = "expired" if booking.payment_status == "pending" else booking.payment_status
+    return {
+        "id": booking.id,
+        "slot_id": booking.slot_id,
+        "event_id": booking.event_id,
+        "status": status,
+        "amount": _money(booking.amount_cents),
+        "car": _car_payload(booking.car),
+        "can_resume": status == "pending" and bool(booking.provider_checkout_url),
+        "failure_reason": booking.failure_reason,
+    }
+
+
+def _driver_rental_return_url(booking):
+    return f"trackops://private-rentals/checkout/{booking.slot_id}"
+
+
+def _driver_rental_checkout_response(booking, status=200):
+    return jsonify({
+        "booking": _driver_rental_booking(booking),
+        "checkout_url": booking.provider_checkout_url if booking.status == "pending" else None,
+        "return_url": _driver_rental_return_url(booking),
+    }), status
+
+
+@mobile_api_bp.get("/driver/private-rentals/slots/<int:slot_id>")
+@mobile_login_required("user")
+def driver_rental_checkout_details(slot_id):
+    from .user_routes import _configured_payment_choices
+
+    slot = db.session.get(PrivateRentalSlot, slot_id)
+    if not slot or not slot.is_active or slot.slot_date < _local_today():
+        return _json_error("This rental time is no longer available.", 404, "rental_unavailable")
+    booking = active_bookings_by_slot([slot.id]).get(slot.id)
+    if booking and booking.user_id != g.mobile_user.id:
+        return _json_error("This rental time is no longer available.", 409, "rental_unavailable")
+    cars = Car.query.filter_by(user_id=g.mobile_user.id).order_by(Car.created_at.desc()).all()
+    return jsonify({
+        "slot": _driver_rental_slot(slot, booking),
+        "cars": [_car_payload(car) for car in cars],
+        "payment_methods": [
+            {"provider": provider, "label": label}
+            for provider, label in _configured_payment_choices(slot.track, slot.price_cents)
+        ],
+        "booking": _driver_rental_booking(booking) if booking else None,
+    })
+
+
+@mobile_api_bp.post("/driver/private-rentals/slots/<int:slot_id>")
+@mobile_login_required("user")
+def driver_rental_checkout_create(slot_id):
+    from .user_routes import (
+        _configured_payment_choices, _finalize_private_rental_booking,
+        _payment_credentials, _start_private_rental_payment,
+    )
+
+    user = g.mobile_user
+    slot = PrivateRentalSlot.query.filter_by(id=slot_id).with_for_update().first()
+    if not slot or not slot.is_active or slot.slot_date < _local_today():
+        return _json_error("This rental time is no longer available.", 404, "rental_unavailable")
+    booking = active_bookings_by_slot([slot.id], for_update=True).get(slot.id)
+    if booking:
+        if booking.user_id == user.id:
+            return _driver_rental_checkout_response(booking)
+        return _json_error("Someone else reserved this rental time.", 409, "rental_unavailable")
+
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _json_error("Choose a vehicle and payment method.", 400, "invalid_checkout")
+    car_id = body.get("car_id")
+    car = Car.query.filter_by(id=car_id, user_id=user.id).first() if type(car_id) is int else None
+    if not car:
+        return _json_error("Choose one of your vehicles before booking.", 400, "invalid_vehicle")
+    price_cents = body.get("price_cents")
+    if type(price_cents) is not int or price_cents != slot.price_cents:
+        return _json_error("The rental price changed. Refresh the checkout and try again.", 409, "price_changed")
+    provider = body.get("payment_method")
+    if not isinstance(provider, str) or provider not in dict(_configured_payment_choices(slot.track, slot.price_cents)):
+        return _json_error("Choose an available payment method.", 400, "invalid_payment_method")
+
+    try:
+        credentials = _payment_credentials(slot.track, provider)
+        booking = create_rental_hold(slot, user.id, car.id, provider, credentials["mode"])
+        if booking.amount_cents == 0:
+            _finalize_private_rental_booking(booking)
+            return _driver_rental_checkout_response(booking, 201)
+
+        token = _checkout_serializer().dumps({
+            "order_type": "private_rental", "booking_id": booking.id,
+            "user_id": user.id, "slot_id": slot.id,
+        })
+        return_url = _mobile_callback_url(
+            "mobile_api.driver_rental_payment_return", booking_id=booking.id, checkout_token=token,
+        )
+        cancel_url = f"{return_url}&canceled=1"
+        if provider == "stripe":
+            return_url += "&session_id={CHECKOUT_SESSION_ID}"
+        _start_private_rental_payment(booking, return_url, cancel_url)
+        db.session.commit()
+        return _driver_rental_checkout_response(booking, 201)
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("Mobile private rental checkout failed for slot %s", slot_id)
+        return _json_error("Rental checkout could not be started. Please try again.", 502, "checkout_start_failed")
+
+
+@mobile_api_bp.get("/driver/private-rentals/bookings/<int:booking_id>")
+@mobile_login_required("user")
+def driver_rental_checkout_status(booking_id):
+    booking = PrivateRentalBooking.query.filter_by(id=booking_id, user_id=g.mobile_user.id).first()
+    if not booking:
+        return _json_error("Private rental booking not found.", 404, "booking_not_found")
+    return jsonify({"booking": _driver_rental_booking(booking)})
+
+
+@mobile_api_bp.get("/driver/private-rentals/bookings/<int:booking_id>/payment-return")
+def driver_rental_payment_return(booking_id):
+    from .user_routes import _capture_private_rental_paypal, _finalize_private_rental_booking, _payment_credentials
+
+    try:
+        token = _checkout_serializer().loads(request.args.get("checkout_token", ""), max_age=MOBILE_CHECKOUT_SECONDS)
+    except (BadSignature, SignatureExpired):
+        return _json_error("This checkout return link is invalid or expired.", 401, "invalid_checkout")
+    booking = db.session.get(PrivateRentalBooking, booking_id)
+    if not booking or token != {
+        "order_type": "private_rental", "booking_id": booking.id,
+        "user_id": booking.user_id, "slot_id": booking.slot_id,
+    }:
+        return _json_error("This checkout return link is invalid or expired.", 401, "invalid_checkout")
+
+    if request.args.get("canceled") != "1" and booking.payment_status == "pending":
+        try:
+            if booking.payment_method == "paypal":
+                _capture_private_rental_paypal(booking, request.args.get("token", ""))
+            elif booking.payment_method == "stripe" and stripe:
+                slot = lock_rental_booking(booking)
+                session_id = request.args.get("session_id", "")
+                if booking.payment_status == "pending" and session_id and session_id == booking.provider_session_id:
+                    credentials = _payment_credentials(slot.track, "stripe", mode=booking.payment_mode)
+                    checkout = stripe.checkout.Session.retrieve(session_id, api_key=credentials["secret_key"])
+                    if (
+                        checkout.payment_status == "paid" and checkout.currency == "usd"
+                        and checkout.amount_total == booking.amount_cents and checkout.payment_intent
+                    ):
+                        _finalize_private_rental_booking(booking, transaction_id=checkout.payment_intent)
+        except Exception:
+            db.session.rollback()
+            current_app.logger.exception("Could not confirm mobile rental payment for booking %s", booking_id)
+
+    return redirect(f"{_driver_rental_return_url(booking)}?{urlencode({'booking_id': booking.id})}")
+
+
 @mobile_api_bp.get("/driver/events/<int:event_id>")
 @mobile_login_required("user")
 def driver_event(event_id):
@@ -4352,8 +4541,7 @@ def staff_event_create():
     return jsonify({"created": "event", "event": _event_payload(event, include_availability=True)}), 201
 
 
-def _rental_slot_payload(slot, booking=None):
-    status = "booked" if booking and booking.status == "confirmed" else "held" if booking else "open"
+def _rental_slot_details(slot):
     return {
         "id": slot.id,
         "name": slot.name,
@@ -4362,6 +4550,13 @@ def _rental_slot_payload(slot, booking=None):
         "end_time": _time_value(slot.end_time),
         "price": _money(slot.price_cents),
         "driver_limit": slot.driver_limit,
+    }
+
+
+def _rental_slot_payload(slot, booking=None):
+    status = "booked" if booking and booking.status == "confirmed" else "held" if booking else "open"
+    return {
+        **_rental_slot_details(slot),
         "status": status,
         "booking": (
             {
@@ -4509,10 +4704,10 @@ def staff_private_rental_remove(slot_id):
         return guard
     slot = PrivateRentalSlot.query.filter_by(
         id=slot_id, track_id=g.mobile_user.track_id, is_active=True
-    ).first()
+    ).with_for_update().first()
     if not slot:
         return _json_error("Rental slot not found.", 404, "slot_not_found")
-    if active_bookings_by_slot([slot.id]).get(slot.id):
+    if active_bookings_by_slot([slot.id], for_update=True).get(slot.id):
         return _json_error(
             "Booked or held rental slots cannot be removed.", 409, "slot_booked"
         )

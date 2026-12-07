@@ -918,8 +918,8 @@ def private_rental_slot_remove(slot_id):
     slot = PrivateRentalSlot.query.filter_by(
         id=slot_id,
         track_id=active_track_id(),
-    ).first_or_404()
-    active_booking = active_bookings_by_slot([slot.id]).get(slot.id)
+    ).with_for_update().first_or_404()
+    active_booking = active_bookings_by_slot([slot.id], for_update=True).get(slot.id)
     if active_booking:
         flash("Booked or held rental slots cannot be removed.", "error")
     else:

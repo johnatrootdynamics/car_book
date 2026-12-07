@@ -4,6 +4,7 @@ import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { NativeDateTimeField } from '@/components/planning';
 import { Button, Card, Empty, Field, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
+import { calendarDays, dateFromValue, dateValue } from '@/lib/calendar';
 import { eventDate, money } from '@/lib/format';
 import { palette } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
@@ -133,13 +134,10 @@ function statusSoft(value: RentalSlot['status']) { return value === 'open' ? pal
 function groupByDate<T extends { date: string }>(items: T[]) { return items.reduce<Record<string, T[]>>((result, item) => { (result[item.date] ||= []).push(item); return result; }, {}); }
 function currentMonth() { const value = new Date(); return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}`; }
 function todayValue() { return dateValue(new Date()); }
-function dateFromValue(value: string) { const [year, month, day] = value.split('-').map(Number); return new Date(year, month - 1, day, 12); }
-function dateValue(value: Date) { return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`; }
 function timeFromValue(value: string) { const [hours, minutes] = value.split(':').map(Number); const result = new Date(); result.setHours(hours, minutes, 0, 0); return result; }
 function timeValue(value: Date) { return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`; }
 function clockLabel(value?: string | null) { if (!value) return 'All day'; const [hourValue, minute = '00'] = value.slice(0, 5).split(':'); const hour = Number(hourValue); return `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`; }
 function timeRange(start?: string | null, end?: string | null) { return start && end ? `${clockLabel(start)}–${clockLabel(end)}` : 'All day'; }
-function calendarDays(monthValue: string) { const [year, month] = monthValue.split('-').map(Number); const first = new Date(year, month - 1, 1, 12); const start = new Date(first); start.setDate(1 - first.getDay()); const count = Math.ceil((first.getDay() + new Date(year, month, 0).getDate()) / 7) * 7; return Array.from({ length: count }, (_, index) => { const value = new Date(start); value.setDate(start.getDate() + index); return { value: dateValue(value), day: value.getDate(), inMonth: value.getMonth() === month - 1 }; }); }
 
 const styles = StyleSheet.create({
   backButton: { alignSelf: 'flex-start', minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 12, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surface, paddingHorizontal: 13 }, backButtonPressed: { opacity: .65 }, backArrow: { color: palette.accent, fontSize: 28, lineHeight: 30, marginTop: -2 }, backText: { color: palette.ink, fontSize: 14, fontWeight: '900' },

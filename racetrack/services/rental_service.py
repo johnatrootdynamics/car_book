@@ -1,7 +1,7 @@
 from calendar import Calendar
 from datetime import date, datetime, timedelta
 
-from ..models import Event, PrivateRentalBooking, PrivateRentalSlot
+from ..models import Event, PrivateRentalBooking, PrivateRentalSlot, db
 
 
 BOOKING_HOLD_MINUTES = 35
@@ -41,23 +41,49 @@ def booking_is_active(booking, now=None):
     )
 
 
-def active_bookings_by_slot(slot_ids, now=None):
+def active_bookings_by_slot(slot_ids, now=None, *, for_update=False):
     if not slot_ids:
         return {}
     now = now or datetime.utcnow()
-    bookings = (
+    query = (
         PrivateRentalBooking.query.filter(
             PrivateRentalBooking.slot_id.in_(slot_ids),
             PrivateRentalBooking.status.in_(("pending", "confirmed")),
         )
-        .order_by(PrivateRentalBooking.created_at.desc())
-        .all()
+        .order_by(PrivateRentalBooking.created_at.desc(), PrivateRentalBooking.id.desc())
     )
+    if for_update:
+        # Writers hold the slot lock and need a current read even after an earlier snapshot.
+        query = query.populate_existing().with_for_update()
     result = {}
-    for booking in bookings:
+    for booking in query.all():
         if booking.slot_id not in result and booking_is_active(booking, now=now):
             result[booking.slot_id] = booking
     return result
+
+
+def lock_rental_booking(booking):
+    # All booking writes lock the slot first, including provider callbacks.
+    slot = PrivateRentalSlot.query.filter_by(id=booking.slot_id).populate_existing().with_for_update().one()
+    db.session.refresh(booking, with_for_update=True)
+    return slot
+
+
+def create_rental_hold(slot, user_id, car_id, payment_method, payment_mode):
+    booking = PrivateRentalBooking(
+        slot_id=slot.id,
+        user_id=user_id,
+        car_id=car_id,
+        amount_cents=max(0, slot.price_cents or 0),
+        payment_method=payment_method,
+        payment_mode=payment_mode,
+        payment_status="pending",
+        status="pending",
+        expires_at=datetime.utcnow() + timedelta(minutes=BOOKING_HOLD_MINUTES),
+    )
+    db.session.add(booking)
+    db.session.flush()
+    return booking
 
 
 def slot_conflicts_with_event(track_id, slot_date, start_time, end_time, exclude_event_id=None):

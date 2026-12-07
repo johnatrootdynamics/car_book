@@ -33,6 +33,20 @@ export type Ticket = {
   wallet: { apple?: string; google?: string };
 };
 
+export type RentalSlot = {
+  id: number;
+  name: string;
+  date: string;
+  start_time: string;
+  end_time: string;
+  price: number;
+  driver_limit: number;
+  track: { id: number; name: string };
+  status: 'open' | 'held' | 'booked';
+};
+
+export type RentalAvailability = { today: string; rentals: RentalSlot[] };
+
 export type Car = {
   id: number;
   year: number;

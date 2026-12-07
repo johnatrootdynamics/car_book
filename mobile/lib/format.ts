@@ -5,3 +5,9 @@ export function eventDate(value: string) {
 export function money(value: number) {
   return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
 }
+
+const clock = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'UTC' });
+
+export function timeLabel(value: string) {
+  return clock.format(new Date(`2000-01-01T${value.slice(0, 5)}:00Z`));
+}

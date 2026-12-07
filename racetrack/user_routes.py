@@ -61,7 +61,6 @@ from .services.email_service import send_driver_purchase_receipt, send_private_r
 from .services.capacity_service import (
     driver_already_has_ticket,
     driver_order_fits_capacity,
-    reservation_is_active,
     spectator_order_fits_capacity,
     ticket_availability,
 )
@@ -80,9 +79,10 @@ from .services.payment_service import (
     verify_paypal_webhook_signature,
 )
 from .services.rental_service import (
-    BOOKING_HOLD_MINUTES,
     active_bookings_by_slot,
     booking_is_active,
+    create_rental_hold,
+    lock_rental_booking,
     rental_month_context,
 )
 from .services.run_service import expire_stale_track_states
@@ -863,6 +863,7 @@ def _finalize_driver_ticket_order(driver_ticket_order, transaction_id=None):
 
 
 def _finalize_private_rental_booking(booking, transaction_id=None):
+    slot = lock_rental_booking(booking)
     if booking.status == "confirmed" and booking.event_id:
         if transaction_id and not booking.provider_transaction_id:
             booking.provider_transaction_id = transaction_id
@@ -870,7 +871,8 @@ def _finalize_private_rental_booking(booking, transaction_id=None):
             db.session.commit()
         return booking.event
 
-    slot = PrivateRentalSlot.query.filter_by(id=booking.slot_id).with_for_update().one()
+    if booking.payment_status == "canceled":
+        raise ValueError("That private rental checkout has been canceled.")
     conflicting_booking = (
         PrivateRentalBooking.query.filter(
             PrivateRentalBooking.slot_id == slot.id,
@@ -879,6 +881,7 @@ def _finalize_private_rental_booking(booking, transaction_id=None):
             PrivateRentalBooking.payment_status == "paid",
         )
         .order_by(PrivateRentalBooking.created_at.asc())
+        .with_for_update()
         .first()
     )
     if conflicting_booking:
@@ -932,6 +935,54 @@ def _finalize_private_rental_booking(booking, transaction_id=None):
     db.session.commit()
     _safe_send_email(send_private_rental_confirmation, booking)
     return event
+
+
+def _start_private_rental_payment(booking, success_url, cancel_url):
+    track = booking.slot.track
+    provider = booking.payment_method
+    credentials = _payment_credentials(track, provider, mode=booking.payment_mode)
+    if provider == "stripe" and stripe and credentials["secret_key"] and credentials["webhook_secret"]:
+        checkout = create_private_rental_stripe_checkout_session(
+            stripe, booking, success_url, cancel_url, api_key=credentials["secret_key"]
+        )
+        booking.provider_session_id = checkout.id
+        booking.provider_checkout_url = checkout.url
+    elif provider == "paypal" and all(
+        credentials[key] for key in ("public_key", "secret_key", "webhook_secret")
+    ):
+        order, approval_url = create_paypal_order(
+            credentials, booking.amount_cents, f"Private track rental - {track.name}",
+            f"private-rental:{booking.id}", success_url, cancel_url,
+            f"private-rental-create-{booking.id}",
+        )
+        booking.provider_session_id = order["id"]
+        booking.provider_checkout_url = approval_url
+    else:
+        raise ValueError("Online payments are unavailable for this private rental.")
+    if not booking.provider_session_id or not booking.provider_checkout_url:
+        raise ValueError("The payment provider did not return a checkout session.")
+
+
+def _capture_private_rental_paypal(booking, paypal_order_id):
+    slot = lock_rental_booking(booking)
+    if booking.payment_method != "paypal" or not paypal_order_id or paypal_order_id != booking.provider_session_id:
+        raise ValueError("The PayPal order does not match the private rental.")
+    if booking.payment_status == "paid":
+        return booking.event
+    if booking.payment_status != "pending":
+        return None
+    blocking_booking = active_bookings_by_slot([slot.id], for_update=True).get(slot.id)
+    if not slot.is_active or (blocking_booking and blocking_booking.id != booking.id):
+        booking.payment_status = booking.status = "failed"
+        booking.failure_reason = "That rental time is no longer available. PayPal was not captured."
+        db.session.commit()
+        return None
+    credentials = _paypal_credentials_for_order(private_rental_booking=booking)
+    captured = capture_paypal_order(
+        credentials, paypal_order_id, f"private-rental-capture-{booking.id}"
+    )
+    transaction_id = _validated_paypal_capture(paypal_capture_details(captured), booking.amount_cents)
+    return _finalize_private_rental_booking(booking, transaction_id=transaction_id)
 
 
 def _finalize_spectator_order(order, transaction_id=None):
@@ -1230,7 +1281,7 @@ def private_rental_book(slot_id):
         flash("That private rental slot is no longer available.", "error")
         return redirect(calendar_url)
 
-    active_booking = active_bookings_by_slot([slot.id]).get(slot.id)
+    active_booking = active_bookings_by_slot([slot.id], for_update=True).get(slot.id)
     if active_booking:
         if active_booking.user_id == current_user.id and active_booking.status == "pending":
             if active_booking.provider_checkout_url:
@@ -1251,76 +1302,30 @@ def private_rental_book(slot_id):
         flash("Choose an available payment method.", "error")
         return redirect(calendar_url)
     credentials = _payment_credentials(slot.track, payment_method)
-    booking = PrivateRentalBooking(
-        slot_id=slot.id,
-        user_id=current_user.id,
-        car_id=car.id,
-        amount_cents=max(0, slot.price_cents or 0),
-        payment_method=payment_method,
-        payment_mode=credentials["mode"],
-        payment_status="pending",
-        status="pending",
-        expires_at=datetime.utcnow() + timedelta(minutes=BOOKING_HOLD_MINUTES),
-    )
-    db.session.add(booking)
-    db.session.flush()
+    booking = create_rental_hold(slot, current_user.id, car.id, payment_method, credentials["mode"])
 
     if booking.amount_cents <= 0:
         event = _finalize_private_rental_booking(booking)
         flash("Your private track rental is confirmed.", "success")
         return redirect(url_for("user.event_schedule", event_id=event.id))
 
-    if payment_method == "stripe" and stripe and credentials["secret_key"] and credentials["webhook_secret"]:
-        try:
-            stripe.api_key = credentials["secret_key"]
-            checkout_session = create_private_rental_stripe_checkout_session(
-                stripe,
-                booking,
-                success_url=url_for(
-                    "user.private_rental_booking_success",
-                    booking_id=booking.id,
-                    _external=True,
-                ),
-                cancel_url=calendar_external_url,
-            )
-            booking.provider_session_id = checkout_session.id
-            booking.provider_checkout_url = checkout_session.url
-            db.session.commit()
-            return redirect(checkout_session.url)
-        except Exception:
-            current_app.logger.exception("Stripe private rental checkout creation failed")
-            db.session.rollback()
-            flash("Stripe could not start the private rental checkout.", "error")
-            return redirect(calendar_url)
-
-    if payment_method == "paypal" and credentials["public_key"] and credentials["secret_key"] and credentials["webhook_secret"]:
-        try:
-            paypal_order, approve_url = create_paypal_order(
-                credentials,
-                booking.amount_cents,
-                f"Private track rental - {slot.track.name}",
-                f"private-rental:{booking.id}",
-                url_for(
-                    "user.private_rental_paypal_return",
-                    booking_id=booking.id,
-                    _external=True,
-                ),
-                calendar_external_url,
-                f"private-rental-create-{booking.id}",
-            )
-            booking.provider_session_id = paypal_order["id"]
-            booking.provider_checkout_url = approve_url
-            db.session.commit()
-            return redirect(approve_url)
-        except PayPalError:
-            current_app.logger.exception("PayPal private rental checkout creation failed")
-            db.session.rollback()
-            flash("PayPal could not start the private rental checkout.", "error")
-            return redirect(calendar_url)
-
-    db.session.rollback()
-    flash("That payment provider cannot confirm private rental payments yet.", "error")
-    return redirect(calendar_url)
+    success_endpoint = (
+        "user.private_rental_paypal_return" if payment_method == "paypal"
+        else "user.private_rental_booking_success"
+    )
+    try:
+        _start_private_rental_payment(
+            booking,
+            url_for(success_endpoint, booking_id=booking.id, _external=True),
+            calendar_external_url,
+        )
+        db.session.commit()
+        return redirect(booking.provider_checkout_url)
+    except Exception:
+        current_app.logger.exception("Private rental checkout creation failed")
+        db.session.rollback()
+        flash("Payment checkout could not be started. Please try again.", "error")
+        return redirect(calendar_url)
 
 
 @user_bp.route("/private-rentals/bookings/<int:booking_id>/success")
@@ -1357,6 +1362,7 @@ def private_rental_booking_release(booking_id):
         user_id=current_user.id,
         status="pending",
     ).first_or_404()
+    lock_rental_booking(booking)
     if booking.payment_status == "paid":
         flash("A paid rental cannot be released from the calendar.", "error")
     else:
@@ -2090,7 +2096,7 @@ def stripe_webhook():
         driver_ticket_order = DriverTicketOrder.query.filter_by(provider_session_id=session_id).first()
     if not order and not driver_ticket_order:
         private_rental_booking = PrivateRentalBooking.query.filter_by(
-            provider_session_id=session_id
+            provider_session_id=session_id, payment_method="stripe",
         ).first()
     if not order and not driver_ticket_order and not private_rental_booking and not rfid_order:
         return "ok", 200
@@ -2128,6 +2134,11 @@ def stripe_webhook():
         )
     except Exception:
         return "invalid", 400
+
+    if private_rental_booking:
+        lock_rental_booking(private_rental_booking)
+        if private_rental_booking.payment_status == "canceled":
+            return "ok", 200
 
     if event.get("type") in {"checkout.session.async_payment_failed", "checkout.session.expired"}:
         target = rfid_order or order or driver_ticket_order or private_rental_booking
@@ -2315,35 +2326,15 @@ def private_rental_paypal_return(booking_id):
     ):
         flash("PayPal could not confirm this private rental.", "error")
         return redirect(calendar_url)
-    if booking.payment_status != "paid":
-        PrivateRentalSlot.query.filter_by(id=booking.slot_id).with_for_update().one()
-        blocking_booking = active_bookings_by_slot([booking.slot_id]).get(booking.slot_id)
-        if blocking_booking and blocking_booking.id != booking.id:
-            booking.payment_status = "failed"
-            booking.status = "failed"
-            booking.failure_reason = "The rental slot was booked before PayPal approval."
-            db.session.commit()
-            flash("That rental slot is no longer available. Your payment was not captured.", "error")
+    try:
+        if not _capture_private_rental_paypal(booking, paypal_order_id):
+            flash(booking.failure_reason or "This rental has not been confirmed.", "error")
             return redirect(calendar_url)
-        credentials = _paypal_credentials_for_order(private_rental_booking=booking)
-        try:
-            captured = capture_paypal_order(
-                credentials,
-                paypal_order_id,
-                f"private-rental-capture-{booking.id}",
-            )
-            transaction_id = _validated_paypal_capture(
-                paypal_capture_details(captured),
-                booking.amount_cents,
-            )
-            _finalize_private_rental_booking(booking, transaction_id=transaction_id)
-        except (PayPalError, TypeError, KeyError, ValueError):
-            current_app.logger.exception(
-                "PayPal private rental capture failed for booking %s",
-                booking.id,
-            )
-            flash("PayPal is still processing this private rental payment.", "error")
-            return redirect(calendar_url)
+    except (PayPalError, TypeError, KeyError, ValueError):
+        db.session.rollback()
+        current_app.logger.exception("PayPal private rental capture failed for booking %s", booking.id)
+        flash("PayPal is still processing this private rental payment.", "error")
+        return redirect(calendar_url)
     return redirect(url_for("user.private_rental_booking_success", booking_id=booking.id))
 
 
@@ -2412,6 +2403,9 @@ def paypal_webhook():
     if not verified:
         return "invalid", 400
 
+    if private_rental_booking:
+        lock_rental_booking(private_rental_booking)
+
     webhook_target = spectator_order or driver_ticket_order or private_rental_booking or rfid_order
     if webhook_target.payment_status == "canceled":
         return "ok", 200
@@ -2420,12 +2414,13 @@ def paypal_webhook():
 
     try:
         if event_type == "CHECKOUT.ORDER.APPROVED":
+            if private_rental_booking:
+                _capture_private_rental_paypal(private_rental_booking, paypal_order_id)
+                return "ok", 200
             target = spectator_order or driver_ticket_order or private_rental_booking or rfid_order
             if target.payment_status == "canceled":
                 return "ok", 200
-            if (spectator_order or driver_ticket_order) or (
-                private_rental_booking and not reservation_is_active(target)
-            ):
+            if spectator_order or driver_ticket_order:
                 if spectator_order:
                     event_ids = sorted({item.event_id for item in spectator_order.items})
                     Event.query.filter(Event.id.in_(event_ids)).order_by(Event.id.asc()).with_for_update().all()
@@ -2439,17 +2434,6 @@ def paypal_webhook():
                     if driver_ticket_order.payment_status == "paid":
                         return "ok", 200
                     capacity_available = driver_order_fits_capacity(driver_ticket_order)
-                else:
-                    PrivateRentalSlot.query.filter_by(
-                        id=private_rental_booking.slot_id
-                    ).with_for_update().one()
-                    blocking_booking = active_bookings_by_slot(
-                        [private_rental_booking.slot_id]
-                    ).get(private_rental_booking.slot_id)
-                    capacity_available = (
-                        blocking_booking is None
-                        or blocking_booking.id == private_rental_booking.id
-                    )
                 if not capacity_available:
                     target.payment_status = "failed"
                     target.status = "failed"
@@ -2462,15 +2446,9 @@ def paypal_webhook():
                 (
                     f"spectator-capture-{spectator_order.id}"
                     if spectator_order
-                    else (
-                        f"driver-capture-{driver_ticket_order.id}"
-                        if driver_ticket_order
-                        else (
-                            f"private-rental-capture-{private_rental_booking.id}"
-                            if private_rental_booking
-                            else f"rfid-capture-{rfid_order.id}"
-                        )
-                    )
+                    else f"driver-capture-{driver_ticket_order.id}"
+                    if driver_ticket_order
+                    else f"rfid-capture-{rfid_order.id}"
                 ),
             )
             details = paypal_capture_details(captured)
