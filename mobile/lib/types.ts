@@ -41,7 +41,7 @@ export type RentalSlot = {
   end_time: string;
   price: number;
   driver_limit: number;
-  track: { id: number; name: string };
+  track: { id: number; name: string; logo_url?: string | null };
   status: 'open' | 'held' | 'booked';
 };
 

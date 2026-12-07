@@ -2,6 +2,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { RentalTrackList } from '@/components/RentalTrackList';
 import { Button, Card, Empty, Screen, SectionTitle } from '@/components/ui';
 import { money, timeLabel } from '@/lib/format';
 import { palette } from '@/lib/theme';
@@ -76,24 +77,12 @@ export default function EventsScreen() {
     </Pressable> : null}
 
     {driver && privateView ? <>
-      <Button title="Browse rental calendar" tone="secondary" onPress={() => router.push('/private-rentals')} />
-      {rentalError ? <Empty title="Couldn’t load rental availability" detail="Open the rental calendar to try again." />
-      : rentals?.length ? <View style={styles.section}>
-        <SectionTitle title="Available to book" />
-        <Card style={styles.list}>
-          {rentals.map((slot, index) => <ScheduleRow
-              key={slot.id}
-              date={slot.date}
-              title={slot.name}
-              details={`${slot.track.name} · ${timeLabel(slot.start_time)}–${timeLabel(slot.end_time)}`}
-              extra={`Up to ${slot.driver_limit} driver${slot.driver_limit === 1 ? '' : 's'}`}
-              price={money(slot.price)}
-              status={slot.status === 'held' ? 'Checkout held' : undefined}
-              divided={index > 0}
-              onPress={() => router.push(`/private-rentals/checkout/${slot.id}`)}
-            />)}
-        </Card>
-      </View> : rentals ? <Empty title="No open private days" detail="New rental times appear here as tracks publish them." />
+      {rentalError ? <View style={styles.section}>
+        <Empty title="Couldn’t load tracks" detail="Try again to check private rental availability." />
+        <Button title="Try again" tone="secondary" onPress={() => setRefresh(value => value + 1)} />
+      </View> : rentals ? <RentalTrackList rentals={rentals} onSelect={track => router.push({
+        pathname: '/private-rentals', params: { trackId: track.id, trackName: track.name },
+      })} />
         : <ActivityIndicator color={palette.accent} accessibilityLabel="Loading private days" />}
     </> : null}
 

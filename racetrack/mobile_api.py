@@ -124,6 +124,7 @@ from .services.rental_service import (
     slot_conflicts_with_slot,
 )
 from .services.storage_service import build_presigned_read_url, upload_public_image
+from .services.track_logo_service import InvalidTrackLogo, TrackLogoStorageError, store_track_logo
 from .services.social_auth_service import (
     SocialAuthError,
     exchange_apple_authorization_code,
@@ -2530,19 +2531,26 @@ def driver_private_rentals():
         .all()
     )
     bookings = active_bookings_by_slot([slot.id for slot in slots])
+    tracks = {}
     rentals = []
     for slot in slots:
         booking = bookings.get(slot.id)
         if booking and (booking.user_id != g.mobile_user.id or booking.status == "confirmed"):
             continue
-        rentals.append(_driver_rental_slot(slot, booking))
+        if slot.track_id not in tracks:
+            tracks[slot.track_id] = _driver_rental_track(slot.track)
+        rentals.append(_driver_rental_slot(slot, booking, tracks[slot.track_id]))
     return jsonify({"today": today.isoformat(), "rentals": rentals})
 
 
-def _driver_rental_slot(slot, booking):
+def _driver_rental_track(track):
+    return {"id": track.id, "name": track.name, "logo_url": _mobile_asset_url(track.logo_image_path)}
+
+
+def _driver_rental_slot(slot, booking, track):
     return {
         **_rental_slot_details(slot),
-        "track": {"id": slot.track_id, "name": slot.track.name},
+        "track": track,
         "status": "booked" if booking and booking.event_id else "held" if booking else "open",
     }
 
@@ -2588,7 +2596,7 @@ def driver_rental_checkout_details(slot_id):
         return _json_error("This rental time is no longer available.", 409, "rental_unavailable")
     cars = Car.query.filter_by(user_id=g.mobile_user.id).order_by(Car.created_at.desc()).all()
     return jsonify({
-        "slot": _driver_rental_slot(slot, booking),
+        "slot": _driver_rental_slot(slot, booking, _driver_rental_track(slot.track)),
         "cars": [_car_payload(car) for car in cars],
         "payment_methods": [
             {"provider": provider, "label": label}
@@ -5871,7 +5879,10 @@ def _staff_settings_payload(employee):
         TrackDriverClassOption.sort_order.asc(), TrackDriverClassOption.name.asc()
     ).all()
     return {
-        "track": {"id": track.id, "name": track.name, "city": track.city, "state": track.state},
+        "track": {
+            "id": track.id, "name": track.name, "city": track.city, "state": track.state,
+            "logo_url": _mobile_asset_url(track.logo_image_path),
+        },
         "payments": [
             {
                 "provider": provider,
@@ -5967,6 +5978,28 @@ def staff_settings_track_update():
     track.state = state[:100]
     db.session.commit()
     return jsonify({"settings": _staff_settings_payload(g.mobile_user)})
+
+
+@mobile_api_bp.route("/staff/settings/track/logo", methods=["POST", "DELETE"])
+@mobile_login_required("employee")
+def staff_settings_track_logo():
+    guard = _mobile_office_guard()
+    if guard:
+        return guard
+    track = db.session.get(Track, g.mobile_user.track_id)
+    if request.method == "DELETE":
+        track.logo_image_path = None
+        message = "Track logo removed."
+    else:
+        try:
+            track.logo_image_path = store_track_logo(track.id, request.files.get("logo"))
+        except InvalidTrackLogo as error:
+            return _json_error(str(error), 400, "invalid_logo")
+        except TrackLogoStorageError as error:
+            return _json_error(str(error), 502, "logo_upload_failed")
+        message = "Track logo saved."
+    db.session.commit()
+    return jsonify({"logo_url": _mobile_asset_url(track.logo_image_path), "message": message})
 
 
 @mobile_api_bp.put("/staff/settings/payments/<provider>")

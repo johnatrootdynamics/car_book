@@ -35,6 +35,23 @@
       <a class="btn btn-secondary" href="{{ url_for('employee.track_profile') }}">Cancel</a>
     </div>
   </form>
+  <div class="row-space" style="margin-top:18px;">
+    <h3>Track logo</h3>
+    {% set track_logo_url = asset_url(track.logo_image_path) %}
+    {% if track_logo_url %}
+      <img src="{{ track_logo_url }}" alt="{{ track.name }} logo" width="56" height="56" style="object-fit:contain; border-radius:8px; background:#f1f5f9;">
+    {% endif %}
+  </div>
+  <form method="post" action="{{ url_for('employee.update_track_logo') }}" enctype="multipart/form-data" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>PNG, JPEG, or WebP <input type="file" name="logo" accept="image/png,image/jpeg,image/webp" required></label>
+    <div class="inline">
+      <button type="submit" class="btn" name="action" value="upload">{{ 'Replace logo' if track.logo_image_path else 'Upload logo' }}</button>
+      {% if track.logo_image_path %}
+        <button type="submit" class="btn btn-secondary" name="action" value="remove" formnovalidate>Remove logo</button>
+      {% endif %}
+    </div>
+  </form>
 </article>
 
 <article class="card">

@@ -397,7 +397,8 @@ WHERE t.name = 'Demo Speedway'
   );
 
 ALTER TABLE tracks
-  ADD COLUMN IF NOT EXISTS layout_image_path VARCHAR(255) NULL;
+  ADD COLUMN IF NOT EXISTS layout_image_path VARCHAR(255) NULL,
+  ADD COLUMN IF NOT EXISTS logo_image_path VARCHAR(500) NULL;
 
 ALTER TABLE events
   ADD COLUMN IF NOT EXISTS event_type VARCHAR(20) NOT NULL DEFAULT 'public',

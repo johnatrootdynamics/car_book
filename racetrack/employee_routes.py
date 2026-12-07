@@ -80,6 +80,7 @@ from .services.rental_service import (
 )
 from .services.run_service import expire_stale_track_states
 from .services.ticket_service import ensure_order_ticket_codes, normalize_ticket_code
+from .services.track_logo_service import InvalidTrackLogo, TrackLogoStorageError, store_track_logo
 from .services.waiver_service import required_waiver_template_for_event
 
 
@@ -1136,6 +1137,29 @@ def track_profile():
     form = TrackProfileForm(obj=track)
     layouts = TrackLayout.query.filter_by(track_id=track.id).order_by(TrackLayout.name.asc()).all()
     return render_template("employee/track_profile.html", track=track, form=form, layouts=layouts)
+
+
+@employee_bp.post("/track-profile/logo")
+@login_required
+def update_track_logo():
+    guard = require_office_staff()
+    if guard:
+        return guard
+    track = Track.query.get_or_404(active_track_id())
+    profile = url_for("employee.track_profile")
+    if request.form.get("action") == "remove":
+        track.logo_image_path = None
+        message = "Track logo removed."
+    else:
+        try:
+            track.logo_image_path = store_track_logo(track.id, request.files.get("logo"))
+        except (InvalidTrackLogo, TrackLogoStorageError) as error:
+            flash(str(error), "error")
+            return redirect(profile)
+        message = "Track logo saved."
+    db.session.commit()
+    flash(message, "success")
+    return redirect(profile)
 
 
 @employee_bp.route("/tickets/verify", methods=["GET", "POST"])

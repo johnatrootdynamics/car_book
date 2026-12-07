@@ -1,6 +1,8 @@
+import * as ImagePicker from 'expo-image-picker';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { TrackLogo } from '@/components/TrackLogo';
 import { Button, Card, Empty, Field, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { palette } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
@@ -8,7 +10,7 @@ import { useAuth } from '@/providers/AuthProvider';
 type Payment = { provider: string; label: string; enabled: boolean; mode: 'live' | 'test'; live_configured: boolean; test_configured: boolean };
 type Staff = { id: number; name: string; email: string; role: 'track_staff' | 'office_staff'; must_change_password: boolean; can_reset: boolean };
 type Settings = {
-  track: { id: number; name: string; city: string; state: string };
+  track: { id: number; name: string; city: string; state: string; logo_url?: string | null };
   payments: Payment[];
   staff: Staff[];
   inspection_rules: { id: number; text: string; active: boolean }[];
@@ -23,6 +25,7 @@ export default function StaffSettingsScreen() {
   const { api } = useAuth();
   const [data, setData] = useState<Settings | null>(null);
   const [track, setTrack] = useState({ name: '', city: '', state: '' });
+  const [logoChoice, setLogoChoice] = useState<ImagePicker.ImagePickerAsset | null>(null);
   const [rule, setRule] = useState('');
   const [staffForm, setStaffForm] = useState({ name: '', email: '', role: 'track_staff' as Staff['role'] });
   const [selectedProvider, setSelectedProvider] = useState('');
@@ -57,6 +60,36 @@ export default function StaffSettingsScreen() {
   };
 
   const saveTrack = () => run('track', () => api('/staff/settings/track', { method: 'PUT', body: JSON.stringify(track) }));
+  const chooseLogo = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ['images'],
+        preferredAssetRepresentationMode: ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Compatible,
+      });
+      if (!result.canceled) setLogoChoice(result.assets[0]);
+    } catch {
+      setMessage('The image library could not be opened.');
+    }
+  };
+  const updateLogo = (method: 'POST' | 'DELETE', body?: FormData) => run('logo', async () => {
+    const result = await api<{ logo_url: string | null; message: string }>('/staff/settings/track/logo', { method, body });
+    setData(current => current ? { ...current, track: { ...current.track, logo_url: result.logo_url } } : current);
+    setLogoChoice(null);
+    return { message: result.message };
+  });
+  const saveLogo = () => {
+    if (!logoChoice) return;
+    const body = new FormData();
+    if (logoChoice.file) body.append('logo', logoChoice.file);
+    else body.append('logo', {
+      uri: logoChoice.uri, name: logoChoice.fileName || 'logo', type: logoChoice.mimeType || 'application/octet-stream',
+    } as unknown as Blob);
+    return updateLogo('POST', body);
+  };
+  const removeLogo = () => Alert.alert('Remove track logo?', 'The rental tile will show the checkered flag.', [
+    { text: 'Cancel', style: 'cancel' },
+    { text: 'Remove', style: 'destructive', onPress: () => updateLogo('DELETE') },
+  ]);
   const updatePayment = (payment: Payment, changes: Record<string, unknown>) => run(`payment-${payment.provider}`, () => api(`/staff/settings/payments/${payment.provider}`, { method: 'PUT', body: JSON.stringify(changes) }));
   const saveCredentials = (payment: Payment) => {
     const values = Object.fromEntries(Object.entries(credentials).filter(([, value]) => value.trim()).map(([key, value]) => [key, value.trim()]));
@@ -94,6 +127,21 @@ export default function StaffSettingsScreen() {
 
     <SectionTitle title="Track profile" />
     <Card style={styles.form}><Field value={track.name} onChangeText={name => setTrack(current => ({ ...current, name }))} placeholder="Track name" /><View style={styles.twoFields}><Field style={{ flex: 1 }} value={track.city} onChangeText={city => setTrack(current => ({ ...current, city }))} placeholder="City" /><Field style={{ flex: 1 }} value={track.state} onChangeText={state => setTrack(current => ({ ...current, state }))} placeholder="State" /></View><Button title={busy === 'track' ? 'Saving…' : 'Save track profile'} disabled={!!busy || !track.name || !track.city || !track.state} onPress={saveTrack} /></Card>
+    <Card style={styles.logoCard}>
+      <TrackLogo url={logoChoice?.uri ?? data.track.logo_url} size={56} />
+      <View style={styles.staffCopy}>
+        <Text style={ui.title}>Track logo</Text>
+        <View style={styles.logoActions}>
+          {logoChoice ? <>
+            <Pressable accessibilityRole="button" disabled={!!busy} onPress={saveLogo} style={styles.smallButton}><Text style={styles.smallButtonText}>{busy === 'logo' ? 'Saving…' : 'Save logo'}</Text></Pressable>
+            <Pressable accessibilityRole="button" disabled={!!busy} onPress={() => setLogoChoice(null)} style={styles.smallButton}><Text style={styles.smallButtonText}>Cancel</Text></Pressable>
+          </> : <>
+            <Pressable accessibilityRole="button" disabled={!!busy} onPress={chooseLogo} style={styles.smallButton}><Text style={styles.smallButtonText}>{data.track.logo_url ? 'Change logo' : 'Choose logo'}</Text></Pressable>
+            {data.track.logo_url ? <Pressable accessibilityRole="button" disabled={!!busy} onPress={removeLogo} style={styles.smallButton}><Text style={styles.smallButtonText}>Remove logo</Text></Pressable> : null}
+          </>}
+        </View>
+      </View>
+    </Card>
 
     <SectionTitle title="Payment providers" />
     {data.payments.map(payment => <Card key={payment.provider} style={styles.provider}>
@@ -137,6 +185,8 @@ const styles = StyleSheet.create({
   notice: { backgroundColor: palette.greenSoft, borderRadius: 13, padding: 13 },
   noticeText: { color: palette.green, fontWeight: '800' },
   form: { gap: 11 },
+  logoCard: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  logoActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 6 },
   twoFields: { flexDirection: 'row', gap: 9 },
   provider: { gap: 12 },
   dot: { width: 12, height: 12, borderRadius: 6 },

@@ -159,14 +159,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
 
   const api = useCallback(async <T,>(path: string, init: RequestInit = {}) => {
     let token = accessToken || (await refresh());
-    const send = () => fetch(`${API_URL}/api/v1/mobile${path}`, {
-      ...init,
-      headers: {
-        'Content-Type': 'application/json',
-        ...init.headers,
-        Authorization: `Bearer ${token}`,
-      },
-    });
+    const headers = new Headers(init.headers);
+    if (!(init.body instanceof FormData) && !headers.has('Content-Type')) {
+      headers.set('Content-Type', 'application/json');
+    }
+    const send = () => {
+      headers.set('Authorization', `Bearer ${token}`);
+      return fetch(`${API_URL}/api/v1/mobile${path}`, { ...init, headers });
+    };
     let response = await send();
     if (response.status === 401) {
       token = await refresh();
