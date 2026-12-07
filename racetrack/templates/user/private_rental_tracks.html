@@ -5,6 +5,14 @@
     <div><span class="event-page-kicker">Private track time</span><h2>Book the track for your group</h2><p>Choose a track to see its private rental availability. Calendars are available only to signed-in drivers.</p></div>
     <a class="btn btn-secondary" href="{{ url_for('user.dashboard') }}"><i class="bi bi-arrow-left"></i> Dashboard</a>
   </header>
+  {% if rental_invitations %}
+    <section class="card">
+      <h3>Private day invitations</h3>
+      {% for event in rental_invitations %}
+        <p><a href="{{ url_for('user.private_rental_account_invite', event_id=event.id) }}">{{ event.event_name }}</a> · {{ event.track.name }} · {{ event.event_date.strftime('%b %-d') }} · @{{ event.private_owner.username }}</p>
+      {% endfor %}
+    </section>
+  {% endif %}
   {% if track_options %}
     <section class="rental-track-grid">
       {% for option in track_options %}

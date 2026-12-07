@@ -10,5 +10,5 @@ export function RentalInviteButton({ url }: { url: string }) {
       Alert.alert('Couldn’t open sharing', 'Try sharing the invitation again.');
     }
   }
-  return <Button title="Invite drivers" tone="secondary" onPress={share} />;
+  return <Button title="Share invite link" tone="secondary" onPress={share} />;
 }

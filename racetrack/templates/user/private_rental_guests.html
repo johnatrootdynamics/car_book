@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="private-event-page">
+  <a class="rental-back-link" href="{{ url_for('user.event_detail', event_id=event.id) }}">Back to private day</a>
+  <header class="settings-focused-header"><div><span>{{ event.event_name }}</span><h2>Guest list</h2>
+    {% if not availability.unlimited %}<p>{{ availability.sold }} of {{ availability.capacity }} driver spots taken, including yours.</p>{% endif %}
+  </div></header>
+  {% if invite_url and not availability.sold_out %}
+    <section class="card">
+      <h3>Invite by username</h3>
+      <form method="get" class="inline">
+        <label for="private-rental-username">Username</label>
+        <input type="search" name="q" id="private-rental-username" value="{{ query }}" placeholder="@username" required>
+        <button class="btn btn-secondary" type="submit">Search</button>
+      </form>
+      {% if choices %}
+        <form method="post" class="form-grid">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {% for driver in choices %}<label class="check-row"><input type="checkbox" name="driver_ids" value="{{ driver.id }}"> {{ driver.first_name }} {{ driver.last_name }} · @{{ driver.username }}</label>{% endfor %}
+          <button class="btn" type="submit">Send invitations</button>
+        </form>
+      {% elif query %}<p>No matching drivers available to invite.</p>{% endif %}
+    </section>
+  {% endif %}
+  <div class="private-event-grid">
+    <section class="card"><h3>Accepted ({{ accepted|length }})</h3>
+      {% for driver in accepted %}<p>{{ driver.first_name }} {{ driver.last_name }} · @{{ driver.username }}</p>{% else %}<p>No guests have accepted yet.</p>{% endfor %}
+    </section>
+    <section class="card"><h3>Pending ({{ pending|length }})</h3>
+      {% for driver in pending %}<p>{{ driver.first_name }} {{ driver.last_name }} · @{{ driver.username }}</p>{% else %}<p>No pending username invitations.</p>{% endfor %}
+    </section>
+  </div>
+  {% include 'user/_private_rental_share.html' %}
+</div>
+{% endblock %}

@@ -15,6 +15,7 @@ const eventViews = [
 ] as const;
 
 type EventView = typeof eventViews[number]['id'];
+type RentalInvitation = { event: TrackEvent; host: { username: string } };
 const dateBadge = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' });
 
@@ -23,6 +24,8 @@ export default function EventsScreen() {
   const [view, setView] = useState<EventView>('public');
   const [events, setEvents] = useState<TrackEvent[] | null>(null);
   const [rentals, setRentals] = useState<RentalSlot[] | null>(null);
+  const [invitations, setInvitations] = useState<RentalInvitation[]>([]);
+  const [invitationError, setInvitationError] = useState(false);
   const [eventError, setEventError] = useState(false);
   const [rentalError, setRentalError] = useState(false);
   const [refresh, setRefresh] = useState(0);
@@ -50,19 +53,32 @@ export default function EventsScreen() {
     return () => { active = false; };
   }, [api, driver, refresh, view]));
 
+  useFocusEffect(useCallback(() => {
+    if (!driver) return;
+    let active = true;
+    setInvitationError(false);
+    api<{ invitations: RentalInvitation[] }>('/driver/private-rentals/invitations')
+      .then(body => { if (active) setInvitations(body.invitations); })
+      .catch(() => { if (active) setInvitationError(true); });
+    return () => { active = false; };
+  }, [api, driver, refresh]));
+
   if (accountType !== 'employee' && !driver) return null;
 
   const visibleEvents = events?.filter(event => event.type === view) ?? [];
   const privateView = view === 'private';
+  const invitationCount = driver ? invitations.length : 0;
   const tabs = <View accessibilityRole="tablist" style={styles.tabs}>
     {eventViews.map(option => <Pressable
       key={option.id}
       accessibilityRole="tab"
+      accessibilityLabel={option.id === 'private' && invitationCount ? `${option.label}, ${invitationCount} pending invitations` : option.label}
       accessibilityState={{ selected: option.id === view }}
       onPress={() => setView(option.id)}
       style={({ pressed }) => [styles.tab, option.id === view && styles.tabSelected, pressed && styles.pressed]}
     >
       <Text style={[styles.tabText, option.id === view && styles.tabTextSelected]}>{option.label}</Text>
+      {option.id === 'private' && invitationCount ? <Text style={styles.invitationBadge}>{invitationCount}</Text> : null}
     </Pressable>)}
   </View>;
 
@@ -77,6 +93,20 @@ export default function EventsScreen() {
     </Pressable> : null}
 
     {driver && privateView ? <>
+      {invitations.length ? <View style={styles.section}>
+        <SectionTitle title="Private day invitations" />
+        <Card style={styles.list}>
+          {invitations.map(({ event, host }, index) => <ScheduleRow
+            key={event.id}
+            date={event.date}
+            title={event.name}
+            details={`${event.track.name} · From @${host.username}`}
+            divided={index > 0}
+            onPress={() => router.push({ pathname: '/private-rentals/invite/[token]', params: { token: String(event.id), source: 'account' } })}
+          />)}
+        </Card>
+      </View> : null}
+      {invitationError ? <Button title="Retry loading invitations" tone="secondary" onPress={() => setRefresh(value => value + 1)} /> : null}
       {rentalError ? <View style={styles.section}>
         <Empty title="Couldn’t load tracks" detail="Try again to check private rental availability." />
         <Button title="Try again" tone="secondary" onPress={() => setRefresh(value => value + 1)} />
@@ -146,10 +176,11 @@ function ScheduleRow({ date, title, details, extra, price, status, divided, onPr
 
 const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', padding: 3, gap: 4, backgroundColor: palette.surface, borderColor: palette.line, borderWidth: 1, borderRadius: 14 },
-  tab: { flex: 1, minHeight: 44, padding: 8, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
+  tab: { flex: 1, minHeight: 44, padding: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 10 },
   tabSelected: { backgroundColor: palette.accentSoft },
-  tabText: { color: palette.muted, fontSize: 14, fontWeight: '800', textAlign: 'center' },
+  tabText: { flexShrink: 1, color: palette.muted, fontSize: 14, fontWeight: '800', textAlign: 'center' },
   tabTextSelected: { color: palette.accent },
+  invitationBadge: { color: palette.canvas, backgroundColor: palette.accent, fontSize: 11, lineHeight: 16, minWidth: 16, paddingHorizontal: 4, borderRadius: 8, overflow: 'hidden', fontWeight: '900', textAlign: 'center' },
   section: { gap: 8 },
   tool: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 8, backgroundColor: palette.accentSoft },
   toolLabel: { color: palette.accent, fontSize: 14, fontWeight: '800' },

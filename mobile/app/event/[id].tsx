@@ -4,7 +4,6 @@ import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
-import { RentalInviteButton } from '@/components/RentalInviteButton';
 import { Button, Card, Empty, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { eventDate, money } from '@/lib/format';
 import { palette } from '@/lib/theme';
@@ -12,7 +11,7 @@ import type { TrackEvent } from '@/lib/types';
 import { useAuth } from '@/providers/AuthProvider';
 
 type Detail = TrackEvent & {
-  invite_url?: string | null;
+  can_manage_guests?: boolean;
   registration?: { checked_in_at: string | null; ticket_code: string; car: { label: string }; qr_value?: string } | null;
   vendors?: { id: number | null; business_name: string; website?: string; logo_url?: string }[];
   registration_count?: number;
@@ -107,7 +106,7 @@ export default function EventDetailScreen() {
     </> : null}
 
     {account?.type === 'user' && event.type === 'private' ? <>
-      {event.invite_url ? <RentalInviteButton url={event.invite_url} /> : null}
+      {event.can_manage_guests ? <Button title="Guest list & invites" tone="secondary" onPress={() => router.push(`/private-rentals/guests/${event.id}`)} /> : null}
       {event.registration?.qr_value ? <>
         <Button title={showQr ? 'Hide check-in QR' : 'View check-in QR'} tone="secondary" onPress={() => setShowQr(value => !value)} />
         {showQr ? <View style={styles.qr}><QRCode value={event.registration.qr_value} size={176} color="#111827" backgroundColor="white" /></View> : null}

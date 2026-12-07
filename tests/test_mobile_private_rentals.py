@@ -11,8 +11,10 @@ from racetrack.employee_routes import employee_bp
 from racetrack.mobile_api import _access_token, _local_today, mobile_api_bp
 from racetrack.models import (
     Car, DriverTicketOrder, DriverWaiver, Employee, Event, EventRegistration, PrivateRentalBooking,
-    PrivateRentalSlot, SocialPost, Track, TrackPaymentMethod, TrackWaiverTemplate, User, db,
+    PrivateRentalInvitation, PrivateRentalSlot, SocialPost, Track, TrackPaymentMethod, TrackWaiverTemplate,
+    User, UserBlock, db,
 )
+from racetrack.security import credential_fingerprint
 from racetrack.services.demo_data_service import create_demo_track
 from test_browser_privacy import PageMarkup, make_privacy_test_app
 
@@ -106,6 +108,106 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         route = f"{self.route}/private-rentals"
         self.assertEqual(self.client.get(route).status_code, 401)
         self.assertEqual(self.client.get(route, headers=self.staff_headers).status_code, 403)
+
+    @patch("racetrack.user_routes._safe_send_email")
+    def test_username_invitations_are_scoped_and_roster_includes_shared_link_guests(self, send_email):
+        host_id, named_id = self.driver_ids
+        with self.app.app_context():
+            slot = self.slot("Guest list test", 4)
+            slot.price_cents, slot.driver_limit = 0, 3
+            slot_id = slot.id
+            db.session.get(User, named_id).username = "invite-target"
+            link_guest, blocked = User.query.filter(User.id.not_in(self.driver_ids)).limit(2).all()
+            blocked.username = "invite-target-blocked"
+            db.session.add(UserBlock(blocker_user_id=blocked.id, blocked_user_id=host_id))
+            link_headers = {"Authorization": f"Bearer {_access_token(link_guest)}"}
+            link_id, blocked_id = link_guest.id, blocked.id
+            link_car_id = Car.query.filter_by(user_id=link_id).first().id
+            db.session.commit()
+
+        booking = self.client.post(f"{self.checkout}/slots/{slot_id}", headers=self.driver_headers, json={
+            "car_id": self.car_ids[0], "price_cents": 0, "payment_method": "other",
+        }).json["booking"]
+        event_id = booking["event_id"]
+        guests = f"{self.checkout}/events/{event_id}/guests"
+        inbox = f"{self.checkout}/invitations"
+        direct = f"{inbox}/{event_id}"
+        self.assertEqual(self.client.get(guests, headers=self.other_headers).status_code, 404)
+        self.assertEqual(self.client.post(guests, headers=self.other_headers, json={"driver_ids": [link_id]}).status_code, 404)
+        results = self.client.get(f"{guests}?q=%40invite-target", headers=self.driver_headers).json
+        self.assertEqual([driver["username"] for driver in results["choices"]], ["invite-target"])
+        self.assertNotIn("email", results["choices"][0])
+        self.assertEqual(self.client.post(guests, headers=self.driver_headers, json={"driver_ids": [blocked_id]}).status_code, 400)
+
+        sent = self.client.post(guests, headers=self.driver_headers, json={"driver_ids": [named_id, named_id]})
+        self.assertEqual(sent.json, {"sent": 1})
+        retry = self.client.post(guests, headers=self.driver_headers, json={"driver_ids": [named_id]})
+        self.assertEqual(retry.json, {"sent": 0})
+        self.assertEqual([row["id"] for row in self.client.get(guests, headers=self.driver_headers).json["pending"]], [named_id])
+        self.assertEqual(self.client.get(inbox, headers=link_headers).json["invitations"], [])
+        received = self.client.get(inbox, headers=self.other_headers).json["invitations"]
+        self.assertEqual([row["event"]["id"] for row in received], [event_id])
+        self.assertEqual(received[0]["host"]["id"], host_id)
+        self.assertEqual(self.client.get(direct, headers=link_headers).status_code, 404)
+        self.assertEqual(self.client.post(direct, headers=link_headers, json={"car_id": link_car_id}).status_code, 404)
+        self.assertEqual(self.client.post(direct, headers=self.other_headers, json={"car_id": self.car_ids[1]}).json, {"event_id": event_id})
+        self.assertEqual(self.client.get(inbox, headers=self.other_headers).json["invitations"], [])
+
+        token = urlsplit(booking["invite_url"]).path.rsplit("/", 1)[1]
+        self.assertEqual(self.client.post(f"{self.checkout}/invites/{token}", headers=link_headers, json={
+            "car_id": link_car_id,
+        }).json, {"event_id": event_id})
+        roster = self.client.get(guests, headers=self.driver_headers).json
+        self.assertEqual({driver["id"] for driver in roster["accepted"]}, {link_id, named_id})
+        self.assertEqual(roster["pending"], [])
+        self.assertTrue(roster["event"]["availability"]["driver"]["sold_out"])
+        with self.app.app_context():
+            self.assertEqual(PrivateRentalInvitation.query.filter_by(event_id=event_id).count(), 1)
+            self.assertEqual(DriverTicketOrder.query.filter_by(event_id=event_id).count(), 0)
+        send_email.assert_called_once()
+
+    @patch("racetrack.user_routes._safe_send_email")
+    def test_web_shows_in_app_invitation_and_owner_sees_acceptance(self, send_email):
+        with self.app.app_context():
+            slot = self.slot("Web guest list", 4)
+            slot.price_cents = 0
+            slot_id = slot.id
+            host, guest = [db.session.get(User, user_id) for user_id in self.driver_ids]
+            guest_username = guest.username
+            sessions = [{"_user_id": driver.get_id(), "credential_version": credential_fingerprint(driver)} for driver in (host, guest)]
+            db.session.commit()
+        booking = self.client.post(f"{self.checkout}/slots/{slot_id}", headers=self.driver_headers, json={
+            "car_id": self.car_ids[0], "price_cents": 0, "payment_method": "other",
+        }).json["booking"]
+        event_id = booking["event_id"]
+        origin = "https://localhost"
+        management = f"/user/events/{event_id}/guests"
+        directed = f"/user/private-rentals/invitations/{event_id}"
+        web = self.app.test_client()
+
+        def post(path, **data):
+            response = web.get(path, base_url=origin)
+            self.assertEqual(response.status_code, 200)
+            csrf_token = PageMarkup(response.get_data(as_text=True)).csrf_token
+            self.assertIsNotNone(csrf_token)
+            return web.post(path, base_url=origin, headers={"Referer": origin + path}, data={**data, "csrf_token": csrf_token})
+
+        with web.session_transaction(base_url=origin) as session:
+            session.update(sessions[0])
+        result = post(f"{management}?{urlencode({'q': guest_username})}", driver_ids=self.driver_ids[1])
+        self.assertEqual(result.location, management)
+        self.assertEqual(web.get(directed, base_url=origin).status_code, 404)
+        with web.session_transaction(base_url=origin) as session:
+            session.update(sessions[1])
+        inbox = web.get("/user/private-rentals", base_url=origin)
+        self.assertIn(directed.encode(), inbox.data)
+        self.assertEqual(web.get(management, base_url=origin).status_code, 404)
+        joined = post(directed, car_id=self.car_ids[1])
+        self.assertEqual(joined.location, f"/user/events/{event_id}")
+        with web.session_transaction(base_url=origin) as session:
+            session.update(sessions[0])
+        self.assertIn(b"Accepted (1)", web.get(management, base_url=origin).data)
+        send_email.assert_called_once()
 
     @patch("racetrack.user_routes._safe_send_email")
     def test_invited_driver_registers_for_free_and_checks_in_with_their_own_qr(self, send_email):

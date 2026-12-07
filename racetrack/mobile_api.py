@@ -128,6 +128,14 @@ from .services.rental_service import (
     slot_conflicts_with_event,
     slot_conflicts_with_slot,
 )
+from .services.rental_invite_service import (
+    find_private_rental_guests,
+    hosted_private_rental,
+    private_rental_for_invited_driver,
+    private_rental_guest_list,
+    received_private_rental_invites,
+    send_private_rental_invitations,
+)
 from .services.storage_service import build_presigned_read_url, upload_public_image
 from .services.track_logo_service import InvalidTrackLogo, TrackLogoStorageError, store_track_logo
 from .services.social_auth_service import (
@@ -2722,6 +2730,27 @@ def driver_rental_payment_return(booking_id):
 @mobile_api_bp.route("/driver/private-rentals/invites/<token>", methods=["GET", "POST"])
 @mobile_login_required("user")
 def driver_private_rental_invite(token):
+    event = private_rental_event_for_invite(token, for_update=request.method == "POST")
+    return _driver_private_rental_invite_response(event)
+
+
+@mobile_api_bp.get("/driver/private-rentals/invitations")
+@mobile_login_required("user")
+def driver_private_rental_invitations():
+    return jsonify({"invitations": [
+        {"event": _event_payload(event), "host": _rental_guest_payload(event.private_owner)}
+        for event in received_private_rental_invites(g.mobile_user.id)
+    ]})
+
+
+@mobile_api_bp.route("/driver/private-rentals/invitations/<int:event_id>", methods=["GET", "POST"])
+@mobile_login_required("user")
+def driver_private_rental_account_invite(event_id):
+    event = private_rental_for_invited_driver(event_id, g.mobile_user.id, for_update=request.method == "POST")
+    return _driver_private_rental_invite_response(event)
+
+
+def _driver_private_rental_invite_response(event):
     user = g.mobile_user
     if request.method == "POST":
         from .user_routes import register_private_rental_guest
@@ -2729,13 +2758,12 @@ def driver_private_rental_invite(token):
         body = request.get_json(silent=True)
         car_id = body.get("car_id") if isinstance(body, dict) else None
         try:
-            event = register_private_rental_guest(token, user, car_id)
+            event = register_private_rental_guest(event, user, car_id)
         except RentalInviteError as error:
             db.session.rollback()
             return _json_error(str(error), error.status, error.code)
         return jsonify({"event_id": event.id})
 
-    event = private_rental_event_for_invite(token)
     if not event:
         return _json_error("This private day invitation is invalid.", 404, "invalid_invite")
     registered = EventRegistration.query.filter_by(event_id=event.id, user_id=user.id).first() is not None
@@ -2746,6 +2774,35 @@ def driver_private_rental_invite(token):
         "event": _event_payload(event, include_availability=True),
         "cars": [_car_payload(car) for car in cars],
         "registered": registered,
+    })
+
+
+def _rental_guest_payload(driver):
+    return {"id": driver.id, "name": f"{driver.first_name} {driver.last_name}".strip(), "username": driver.username}
+
+
+@mobile_api_bp.route("/driver/private-rentals/events/<int:event_id>/guests", methods=["GET", "POST"])
+@mobile_login_required("user")
+def driver_private_rental_guests(event_id):
+    host_id = g.mobile_user.id
+    if request.method == "POST":
+        body = request.get_json(silent=True)
+        try:
+            sent = send_private_rental_invitations(event_id, host_id, body.get("driver_ids") if isinstance(body, dict) else None)
+        except RentalInviteError as error:
+            db.session.rollback()
+            return _json_error(str(error), error.status, error.code)
+        return jsonify({"sent": sent})
+    event = hosted_private_rental(event_id, host_id)
+    if not event:
+        return _json_error("Private rental not found.", 404, "rental_not_found")
+    accepted, pending = private_rental_guest_list(event)
+    return jsonify({
+        "event": _event_payload(event, include_availability=True),
+        "invite_url": private_rental_invite_url(event, host_id),
+        "accepted": [_rental_guest_payload(driver) for driver in accepted],
+        "pending": [_rental_guest_payload(driver) for driver in pending],
+        "choices": [_rental_guest_payload(driver) for driver in find_private_rental_guests(event, request.args.get("q"))],
     })
 
 
@@ -2760,6 +2817,7 @@ def driver_event(event_id):
     result = _event_payload(event, include_availability=True)
     if event.event_type == "private":
         result["invite_url"] = private_rental_invite_url(event, user.id)
+        result["can_manage_guests"] = bool(hosted_private_rental(event.id, user.id))
     result["registration"] = (
         {
             "checked_in_at": _iso(registration.checked_in_at),

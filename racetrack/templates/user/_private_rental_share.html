@@ -1,6 +1,8 @@
-{% if invite_url %}
+{% if invite_url or can_manage_invites|default(false) %}
 <section class="card">
   <h3>Invite drivers</h3>
+  {% if can_manage_invites|default(false) %}<p><a class="btn btn-secondary" href="{{ url_for('user.private_rental_guests', event_id=event.id) }}">Manage guests</a></p>{% endif %}
+  {% if invite_url %}
   <p>Drivers with this link can sign up for free until the rental reaches its driver limit.</p>
   <label for="private-rental-invite-link">Invite link</label>
   <div class="inline">
@@ -8,7 +10,9 @@
     <button type="button" class="btn btn-secondary" id="copy-private-rental-invite">Copy link</button>
   </div>
   <small id="private-rental-invite-status" role="status"></small>
+  {% endif %}
 </section>
+{% if invite_url %}
 <script>
   document.getElementById('copy-private-rental-invite')?.addEventListener('click', async () => {
     const input = document.getElementById('private-rental-invite-link');
@@ -22,4 +26,5 @@
     }
   });
 </script>
+{% endif %}
 {% endif %}

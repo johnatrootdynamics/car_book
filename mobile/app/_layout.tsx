@@ -23,6 +23,7 @@ export default function RootLayout() {
             <Stack.Screen name="private-rentals/index" options={{ title: 'Rental calendar' }} />
             <Stack.Screen name="private-rentals/checkout/[id]" options={{ title: 'Book private day' }} />
             <Stack.Screen name="private-rentals/invite/[token]" options={{ title: 'Private day invitation' }} />
+            <Stack.Screen name="private-rentals/guests/[id]" options={{ title: 'Private day guests' }} />
             <Stack.Screen name="event-tools/[id]/[action]" options={{ title: 'Event operations' }} />
             <Stack.Screen name="event-planning/new" options={{ title: 'Create event' }} />
             <Stack.Screen name="event-planning/rentals" options={{ title: 'Rental availability' }} />

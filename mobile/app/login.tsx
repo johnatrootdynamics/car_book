@@ -11,7 +11,7 @@ import { palette, shadow } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
 
 export default function LoginScreen() {
-  const { rentalInvite } = useLocalSearchParams<{ rentalInvite?: string }>();
+  const { rentalInvite, rentalInviteSource } = useLocalSearchParams<{ rentalInvite?: string; rentalInviteSource?: string }>();
   const { account, loading, signIn, signInWithApple, signInWithGoogle, socialProviders } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -21,8 +21,8 @@ export default function LoginScreen() {
   const website = WEBSITE_URL;
   useEffect(() => { socialProviders().then(setProviders).catch(() => undefined); }, [socialProviders]);
   const destination = (signedIn: NonNullable<typeof account>) => {
-    if (signedIn.must_change_password) return { pathname: '/change-password' as const, params: { rentalInvite } };
-    if (rentalInvite && signedIn.type === 'user') return { pathname: '/private-rentals/invite/[token]' as const, params: { token: rentalInvite } };
+    if (signedIn.must_change_password) return { pathname: '/change-password' as const, params: { rentalInvite, rentalInviteSource } };
+    if (rentalInvite && signedIn.type === 'user') return { pathname: '/private-rentals/invite/[token]' as const, params: { token: rentalInvite, source: rentalInviteSource } };
     return '/(tabs)' as const;
   };
   if (!loading && account) return <Redirect href={destination(account)} />;

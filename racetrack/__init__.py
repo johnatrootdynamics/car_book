@@ -820,6 +820,7 @@ def create_app():
             "driver_waivers",
             "private_rental_slots",
             "private_rental_bookings",
+            "private_rental_invitations",
             "scanner_devices",
             "rfid_tags",
             "enterprise_payment_methods",

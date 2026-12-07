@@ -3,7 +3,6 @@ import * as WebBrowser from 'expo-web-browser';
 import { useCallback, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { RentalInviteButton } from '@/components/RentalInviteButton';
 import { Button, Card, Empty, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { eventDate, money, timeLabel } from '@/lib/format';
 import { palette } from '@/lib/theme';
@@ -127,7 +126,7 @@ export default function PrivateRentalCheckoutScreen() {
     {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
     {confirmed ? <>
       <Card style={styles.success}><Text style={styles.successText}>Your private day is booked.</Text><Text style={ui.body}>{booking.car.label}</Text></Card>
-      {booking.invite_url ? <RentalInviteButton url={booking.invite_url} /> : null}
+      {booking.invite_url ? <Button title="Invite drivers" tone="secondary" onPress={() => router.push(`/private-rentals/guests/${booking.event_id}`)} /> : null}
       <Button title="View booked event" onPress={() => router.replace(`/event/${booking.event_id}`)} />
     </> : activeHold ? <>
       <Card style={styles.summary}>

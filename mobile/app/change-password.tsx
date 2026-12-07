@@ -7,15 +7,15 @@ import { palette } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
 
 export default function ChangePasswordScreen() {
-  const { rentalInvite } = useLocalSearchParams<{ rentalInvite?: string }>();
+  const { rentalInvite, rentalInviteSource } = useLocalSearchParams<{ rentalInvite?: string; rentalInviteSource?: string }>();
   const { account, changePassword } = useAuth(); const [password, setPassword] = useState(''); const [confirm, setConfirm] = useState(''); const [error, setError] = useState(''); const [saving, setSaving] = useState(false);
-  if (!account) return <Redirect href={{ pathname: '/login', params: { rentalInvite } }} />;
+  if (!account) return <Redirect href={{ pathname: '/login', params: { rentalInvite, rentalInviteSource } }} />;
   const save = async () => {
     if (password !== confirm) return setError('The passwords do not match.');
     setSaving(true); setError('');
     try {
       await changePassword(password);
-      if (rentalInvite && account.type === 'user') router.replace({ pathname: '/private-rentals/invite/[token]', params: { token: rentalInvite } });
+      if (rentalInvite && account.type === 'user') router.replace({ pathname: '/private-rentals/invite/[token]', params: { token: rentalInvite, source: rentalInviteSource } });
       else router.replace('/(tabs)');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to change your password.');

@@ -426,6 +426,17 @@ CREATE TABLE IF NOT EXISTS private_rental_slots (
   INDEX idx_private_rental_slots_track_date (track_id, slot_date)
 );
 
+CREATE TABLE IF NOT EXISTS private_rental_invitations (
+  id INT AUTO_INCREMENT PRIMARY KEY,
+  event_id INT NOT NULL,
+  recipient_id INT NOT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CONSTRAINT fk_rental_invite_event FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
+  CONSTRAINT fk_rental_invite_recipient FOREIGN KEY (recipient_id) REFERENCES users(id) ON DELETE CASCADE,
+  UNIQUE KEY uniq_private_rental_invitation (event_id, recipient_id),
+  INDEX idx_private_rental_invitation_recipient (recipient_id)
+);
+
 CREATE TABLE IF NOT EXISTS private_rental_bookings (
   id INT AUTO_INCREMENT PRIMARY KEY,
   slot_id INT NOT NULL,

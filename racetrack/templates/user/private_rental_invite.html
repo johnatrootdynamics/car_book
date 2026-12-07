@@ -21,10 +21,10 @@
           <button type="submit" class="btn">Join private day</button>
         </form>
       {% else %}
-        <a class="btn" href="{{ url_for('user.car_new', invite=token) }}">Add a vehicle</a>
+        <a class="btn" href="{{ url_for('user.car_new', invitation=event.id) if named_invitation else url_for('user.car_new', invite=token) }}">Add a vehicle</a>
       {% endif %}
-      <p><a href="trackops://private-rentals/invite/{{ token }}">Open in Track Ops</a></p>
-    {% elif token is defined %}
+      <p><a href="{% if named_invitation %}trackops://private-rentals/invite/{{ event.id }}?source=account{% else %}trackops://private-rentals/invite/{{ token }}{% endif %}">Open in Track Ops</a></p>
+    {% elif token is defined and token %}
       <p>Sign in with a driver account to use this invitation. Your entry is included in the rental.</p>
       <div class="inline">
         <a class="btn" href="trackops://private-rentals/invite/{{ token }}">Open in Track Ops</a>

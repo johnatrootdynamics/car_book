@@ -11,14 +11,14 @@ import { useAuth } from '@/providers/AuthProvider';
 type Invitation = { event: TrackEvent; cars: Car[]; registered: boolean };
 
 export default function PrivateRentalInviteScreen() {
-  const { token } = useLocalSearchParams<{ token: string }>();
+  const { token, source } = useLocalSearchParams<{ token: string; source?: string }>();
   const { account, api, loading, signOut } = useAuth();
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [carId, setCarId] = useState<number>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const pending = useRef(false);
-  const path = `/driver/private-rentals/invites/${encodeURIComponent(token)}`;
+  const path = `/driver/private-rentals/${source === 'account' ? 'invitations' : 'invites'}/${encodeURIComponent(token)}`;
 
   useFocusEffect(useCallback(() => {
     if (account?.type !== 'user' || account.must_change_password) return;
@@ -50,14 +50,15 @@ export default function PrivateRentalInviteScreen() {
     }
   }
 
-  const login = { pathname: '/login' as const, params: { rentalInvite: token } };
+  const params = { rentalInvite: token, rentalInviteSource: source };
+  const login = { pathname: '/login' as const, params };
   if (loading) return <Loading />;
   if (!account) return <Redirect href={login} />;
   if (account.type !== 'user') return <Screen>
     <Empty title="Driver account required" detail="Sign in as a driver to use this invitation." />
     <Button title="Switch accounts" onPress={async () => { await signOut(); router.replace(login); }} />
   </Screen>;
-  if (account.must_change_password) return <Redirect href={{ pathname: '/change-password', params: { rentalInvite: token } }} />;
+  if (account.must_change_password) return <Redirect href={{ pathname: '/change-password', params }} />;
   if (!invitation && !error) return <Loading />;
   if (!invitation) return <Screen><Empty title="Invitation unavailable" detail={error} /></Screen>;
 

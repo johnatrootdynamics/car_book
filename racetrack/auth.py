@@ -47,7 +47,7 @@ def enforce_automated_password_change():
         "auth.forgot_password", "auth.reset_password", "auth.password_reset_sent",
     }:
         return None
-    invite_next = request.path if request.endpoint == "user.private_rental_invite" else None
+    invite_next = request.path if request.endpoint in {"user.private_rental_invite", "user.private_rental_account_invite"} else None
     return redirect(url_for("auth.change_password", next=invite_next))
 
 
@@ -60,7 +60,7 @@ def _safe_next_url(default_endpoint):
 
 def _private_invite_next():
     target = request.args.get("next", "")
-    if re.fullmatch(r"/user/private-rentals/invite/[A-Za-z0-9_.-]{1,250}", target):
+    if re.fullmatch(r"/user/private-rentals/(invite/[A-Za-z0-9_.-]{1,250}|invitations/[0-9]+)", target):
         return target
     return None
 

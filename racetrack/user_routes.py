@@ -89,6 +89,14 @@ from .services.rental_service import (
     rental_invite_open,
     rental_month_context,
 )
+from .services.rental_invite_service import (
+    find_private_rental_guests,
+    hosted_private_rental,
+    private_rental_for_invited_driver,
+    private_rental_guest_list,
+    received_private_rental_invites,
+    send_private_rental_invitations,
+)
 from .services.run_service import expire_stale_track_states
 from .services.ticket_service import (
     code_qr_png,
@@ -947,8 +955,7 @@ def _finalize_private_rental_booking(booking, transaction_id=None):
     return event
 
 
-def register_private_rental_guest(token, driver, car_id):
-    event = private_rental_event_for_invite(token, for_update=True)
+def register_private_rental_guest(event, driver, car_id):
     if not event:
         raise RentalInviteError("This private day invitation is invalid.", "invalid_invite", 404)
     registrations = EventRegistration.query.filter_by(event_id=event.id).with_for_update().all()
@@ -1228,6 +1235,7 @@ def private_rental_tracks():
         summary["next_date"] = min(summary["next_date"], slot.slot_date)
     return render_template(
         "user/private_rental_tracks.html",
+        rental_invitations=received_private_rental_invites(current_user.id),
         track_options=sorted(
             availability_by_track.values(),
             key=lambda item: (item["next_date"], item["track"].name.lower()),
@@ -1414,7 +1422,22 @@ def private_rental_booking_release(booking_id):
 
 @user_bp.route("/private-rentals/invite/<token>", methods=["GET", "POST"])
 def private_rental_invite(token):
-    event = private_rental_event_for_invite(token)
+    is_driver = current_user.is_authenticated and getattr(current_user, "account_type", None) == "user"
+    event = private_rental_event_for_invite(token, for_update=is_driver and request.method == "POST")
+    return _private_rental_invite_page(event, token=token)
+
+
+@user_bp.route("/private-rentals/invitations/<int:event_id>", methods=["GET", "POST"])
+@login_required
+def private_rental_account_invite(event_id):
+    guard = require_user()
+    if guard:
+        return guard
+    event = private_rental_for_invited_driver(event_id, current_user.id, for_update=request.method == "POST")
+    return _private_rental_invite_page(event, named_invitation=True)
+
+
+def _private_rental_invite_page(event, *, token=None, named_invitation=False):
     is_driver = current_user.is_authenticated and getattr(current_user, "account_type", None) == "user"
     if not event:
         return render_template("user/private_rental_invite.html", event=None, error="This invitation is invalid."), 404
@@ -1427,7 +1450,7 @@ def private_rental_invite(token):
     status = 200
     if request.method == "POST" and is_driver:
         try:
-            accepted = register_private_rental_guest(token, current_user, request.form.get("car_id", type=int))
+            accepted = register_private_rental_guest(event, current_user, request.form.get("car_id", type=int))
         except RentalInviteError as caught:
             db.session.rollback()
             error, status = str(caught), caught.status
@@ -1440,12 +1463,44 @@ def private_rental_invite(token):
     cars = Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all() if is_driver else []
     response = current_app.make_response((render_template(
         "user/private_rental_invite.html", event=event if is_driver else None, error=error,
-        token=token, cars=cars, needs_driver_account=current_user.is_authenticated and not is_driver,
+        token=token, named_invitation=named_invitation, cars=cars,
+        needs_driver_account=current_user.is_authenticated and not is_driver,
         availability=ticket_availability(event, "driver") if is_driver else None,
     ), status))
     response.headers["Cache-Control"] = "private, no-store"
     response.headers["Referrer-Policy"] = "no-referrer"
     return response
+
+
+@user_bp.route("/events/<int:event_id>/guests", methods=["GET", "POST"])
+@login_required
+def private_rental_guests(event_id):
+    guard = require_user()
+    if guard:
+        return guard
+    event = hosted_private_rental(event_id, current_user.id)
+    if not event:
+        abort(404)
+    if request.method == "POST":
+        try:
+            driver_ids = [int(value) for value in request.form.getlist("driver_ids")]
+            sent = send_private_rental_invitations(event_id, current_user.id, driver_ids)
+        except RentalInviteError as error:
+            db.session.rollback()
+            flash(str(error), "error")
+        except ValueError:
+            flash("Choose drivers from the search results.", "error")
+        else:
+            flash(f"Sent {sent} private day invitation{'s' if sent != 1 else ''}." if sent else "Those drivers are already invited or registered.", "success")
+        return redirect(url_for("user.private_rental_guests", event_id=event_id))
+
+    query = (request.args.get("q") or "").strip()
+    accepted, pending = private_rental_guest_list(event)
+    return render_template(
+        "user/private_rental_guests.html", event=event, accepted=accepted, pending=pending, query=query,
+        choices=find_private_rental_guests(event, query), invite_url=private_rental_invite_url(event, current_user.id),
+        availability=ticket_availability(event, "driver"),
+    )
 
 
 @user_bp.route("/events/<int:event_id>/private-checkin-qr.png")
@@ -1500,6 +1555,7 @@ def _event_detail_response(event_id):
             event=event,
             registration=registration,
             booking=booking,
+            can_manage_invites=bool(hosted_private_rental(event.id, current_user.id)),
             invite_url=private_rental_invite_url(event, current_user.id),
             money=_money,
         )
@@ -1698,6 +1754,7 @@ def event_hub(event_id):
         event_schedule_context=event_schedule_context,
         event_live_context=_attendee_live_context(event),
         invite_url=private_rental_invite_url(event, current_user.id) if event.event_type == "private" else None,
+        can_manage_invites=bool(event.event_type == "private" and hosted_private_rental(event.id, current_user.id)),
         vehicle_change_allowed=bool(registration and not _vehicle_change_locked(event, registration)),
         driver_cars=(Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all() if registration else []),
         lineup_lanes=(EventLineupLane.query.filter_by(event_id=event.id).order_by(
@@ -3428,6 +3485,9 @@ def car_new():
         db.session.add(post)
         db.session.commit()
         flash("Car added.", "success")
+        invitation_id = request.args.get("invitation", type=int)
+        if invitation_id and private_rental_for_invited_driver(invitation_id, current_user.id):
+            return redirect(url_for("user.private_rental_account_invite", event_id=invitation_id))
         invite_token = request.args.get("invite", "")
         if invite_token and private_rental_event_for_invite(invite_token):
             return redirect(url_for("user.private_rental_invite", token=invite_token))

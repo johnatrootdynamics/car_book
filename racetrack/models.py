@@ -506,6 +506,20 @@ class PrivateRentalBooking(db.Model):
     )
 
 
+class PrivateRentalInvitation(db.Model):
+    __tablename__ = "private_rental_invitations"
+
+    id = db.Column(db.Integer, primary_key=True)
+    event_id = db.Column(db.Integer, db.ForeignKey("events.id", ondelete="CASCADE"), nullable=False)
+    recipient_id = db.Column(db.Integer, db.ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    __table_args__ = (
+        db.UniqueConstraint("event_id", "recipient_id", name="uniq_private_rental_invitation"),
+        db.Index("idx_private_rental_invitation_recipient", "recipient_id"),
+    )
+
+
 class EventRegistration(db.Model):
     __tablename__ = "event_registrations"
 
