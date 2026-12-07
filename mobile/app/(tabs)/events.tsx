@@ -61,7 +61,7 @@ export default function EventsScreen() {
       .then(body => { if (active) setInvitations(body.invitations); })
       .catch(() => { if (active) setInvitationError(true); });
     return () => { active = false; };
-  }, [api, driver, refresh]));
+  }, [api, driver, refresh, view]));
 
   if (accountType !== 'employee' && !driver) return null;
 
