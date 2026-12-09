@@ -6750,6 +6750,26 @@ details > summary { font-size: .92rem; }
 .enterprise-onboard-footer { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-top: 3px; }
 .enterprise-onboard-footer p { display: flex; align-items: flex-start; gap: 6px; margin: 0; color: var(--ui-muted); font-size: .66rem; }
 .enterprise-onboard-footer i { color: var(--brand-success); }
+.enterprise-dashboard .enterprise-dashboard-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+.enterprise-dashboard .enterprise-quick-card nav {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+}
+.enterprise-dashboard .enterprise-quick-card nav a {
+  min-height: 54px;
+  border: 0;
+  border-top: 1px solid var(--ui-border);
+}
+.enterprise-dashboard .enterprise-section-head h3 { margin: 0; }
+.enterprise-dashboard .enterprise-onboard-panel { margin: 0; scroll-margin-top: 80px; }
+.enterprise-dashboard .enterprise-onboard-panel summary { cursor: pointer; font-weight: 750; }
+.enterprise-dashboard .enterprise-onboard-panel > p { color: var(--ui-muted); }
+.enterprise-dashboard .enterprise-onboard-panel .enterprise-onboard-form { padding: 8px 0 0; max-width: 760px; }
+.enterprise-dashboard .enterprise-onboard-panel .form-grid.three-col {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+}
+.enterprise-dashboard .enterprise-onboard-footer .btn { width: auto; }
 
 /* Enterprise waiver workspace */
 .admin-waivers-page, .admin-waiver-new-page { display: grid; width: min(1080px, 100%); margin: 0 auto; gap: 13px; }

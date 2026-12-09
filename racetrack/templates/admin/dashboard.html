@@ -2,8 +2,8 @@
 {% block content %}
 <div class="enterprise-dashboard">
   <header class="enterprise-dashboard-header">
-    <div><span class="event-page-kicker">Enterprise control</span><h2>Track Ops administration</h2><p>Onboard venues, support their teams, and monitor the platform from one workspace.</p></div>
-    <div class="enterprise-header-actions"><a class="btn btn-secondary" href="{{ url_for('admin.orders') }}"><i class="bi bi-receipt" aria-hidden="true"></i> Review orders</a><a class="btn" href="#onboard-track"><i class="bi bi-plus-lg" aria-hidden="true"></i> Onboard track</a></div>
+    <h2>Track Ops administration</h2>
+    <div class="enterprise-header-actions"><a class="btn btn-secondary btn-sm" href="{{ url_for('admin.orders') }}"><i class="bi bi-receipt" aria-hidden="true"></i> Review orders</a><a class="btn btn-sm" href="#onboard-track" data-open-onboarding><i class="bi bi-plus-lg" aria-hidden="true"></i> Onboard track</a></div>
   </header>
 
   {% if impersonating_track_id %}
@@ -21,7 +21,7 @@
   <section class="enterprise-dashboard-grid">
     <div class="enterprise-main-column">
       <section class="card enterprise-track-list-card">
-        <div class="enterprise-section-head"><div><span>Venue network</span><h3>Tracks</h3></div><strong>{{ tracks|length }}</strong></div>
+        <div class="enterprise-section-head"><h3>Tracks</h3></div>
         {% if tracks %}
           <div class="enterprise-track-list">
             {% for track in tracks %}
@@ -41,26 +41,35 @@
 
     <aside class="enterprise-side-column">
       <section class="card enterprise-quick-card">
-        <div class="enterprise-section-head"><div><span>Management</span><h3>Quick access</h3></div></div>
+        <div class="enterprise-section-head"><h3>Quick access</h3></div>
         <nav>
           <a href="{{ url_for('admin.demo_data') }}"><i class="bi bi-cone-striped" aria-hidden="true"></i><span><strong>Testing tools</strong><small>Create demo events and driver workflows</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
           <a href="{{ url_for('admin.community_reports') }}"><i class="bi bi-shield-check" aria-hidden="true"></i><span><strong>Community safety</strong><small>{{ open_report_count }} open report{{ '' if open_report_count == 1 else 's' }}</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
           <a href="{{ url_for('admin.accounts') }}"><i class="bi bi-people" aria-hidden="true"></i><span><strong>Account security</strong><small>Passwords and access</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
-          <a href="{{ url_for('admin.settings') }}"><i class="bi bi-envelope-gear" aria-hidden="true"></i><span><strong>Email delivery</strong><small>SMTP configuration</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
+          <a href="{{ url_for('admin.settings') }}"><i class="bi bi-envelope" aria-hidden="true"></i><span><strong>Email delivery</strong><small>SMTP configuration</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
           <a href="{{ url_for('admin.waivers') }}"><i class="bi bi-file-earmark-text" aria-hidden="true"></i><span><strong>Waiver support</strong><small>Templates and records</small></span><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
         </nav>
       </section>
     </aside>
   </section>
 
-  <section id="onboard-track" class="card enterprise-onboard-card">
-    <div class="enterprise-onboard-intro"><span class="enterprise-onboard-icon"><i class="bi bi-building-add" aria-hidden="true"></i></span><span class="event-page-kicker">New venue</span><h3>Onboard a track and its first office user</h3><p>The first user receives a welcome email with a temporary password and will choose a permanent password at sign-in.</p></div>
+  <details id="onboard-track" class="card enterprise-onboard-panel">
+    <summary>Onboard a track</summary>
+    <p>The first office user receives a welcome email with a temporary password.</p>
     <form method="post" action="{{ url_for('admin.create_track') }}" class="enterprise-onboard-form" data-enhanced>
       {{ create_form.hidden_tag() }}
       <div class="enterprise-form-section"><span>Track details</span><div class="form-grid three-col"><label>Track Name {{ create_form.name(placeholder='Summit Raceway') }}</label><label>City {{ create_form.city(placeholder='Austin') }}</label><label>State {{ create_form.state(placeholder='TX') }}</label></div></div>
       <div class="enterprise-form-section"><span>First office user</span><div class="form-grid two-col"><label>Full Name {{ create_form.owner_name(placeholder='Jordan Lee') }}</label><label>Email {{ create_form.owner_email(placeholder='jordan@track.com', autocomplete='email') }}</label></div></div>
-      <div class="enterprise-onboard-footer"><p><i class="bi bi-envelope-check" aria-hidden="true"></i> Creation completes only after the welcome email is accepted by SMTP.</p>{{ create_form.submit(class_='btn') }}</div>
+      <div class="enterprise-onboard-footer">{{ create_form.submit(class_='btn btn-sm') }}</div>
     </form>
-  </section>
+  </details>
 </div>
+<script>
+  const onboardingPanel = document.getElementById('onboard-track');
+  document.querySelector('[data-open-onboarding]').addEventListener('click', () => {
+    onboardingPanel.open = true;
+    onboardingPanel.querySelector('summary').focus({ preventScroll: true });
+  });
+  if (window.location.hash === '#onboard-track') onboardingPanel.open = true;
+</script>
 {% endblock %}
