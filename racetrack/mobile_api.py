@@ -761,7 +761,7 @@ def _car_payload(car):
         "model": car.model,
         "color": car.color,
         "label": f"{car.car_year} {car.make} {car.model}",
-        "image_url": car.image_url,
+        "image_url": _mobile_asset_url(car.image_url),
     }
 
 
@@ -4031,15 +4031,20 @@ def driver_garage():
 @mobile_api_bp.post("/driver/garage")
 @mobile_login_required("user")
 def driver_garage_create():
-    values, error = _car_values(request.get_json(silent=True) or {})
+    body = request.get_json(silent=True) or {}
+    values, error = _car_values(body)
     if error:
         return _json_error(error, 400, "invalid_vehicle")
+    image, error = _mobile_image_file(body.get("image"), "vehicle")
+    if error:
+        return _json_error(error, 400, "invalid_image")
     car = Car(
         user_id=g.mobile_user.id,
         make=values["make"],
         model=values["model"],
         car_year=values["year"],
         color=values["color"],
+        image_url=_mobile_upload_image(image, f"cars/{g.mobile_user.id}") if image else None,
         static_qr_code=secrets.token_hex(24),
     )
     db.session.add(car)
@@ -4062,9 +4067,15 @@ def driver_garage_update(car_id):
     car = Car.query.filter_by(id=car_id, user_id=g.mobile_user.id).first()
     if not car:
         return _json_error("Vehicle not found.", 404, "vehicle_not_found")
-    values, error = _car_values(request.get_json(silent=True) or {})
+    body = request.get_json(silent=True) or {}
+    values, error = _car_values(body)
     if error:
         return _json_error(error, 400, "invalid_vehicle")
+    image, error = _mobile_image_file(body.get("image"), "vehicle")
+    if error:
+        return _json_error(error, 400, "invalid_image")
+    if image:
+        car.image_url = _mobile_upload_image(image, f"cars/{g.mobile_user.id}")
     car.make = values["make"]
     car.model = values["model"]
     car.car_year = values["year"]
