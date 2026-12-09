@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ 'Your password was reset' if is_reset else 'Your staff account is ready' }}</title>
+</head>
+<body style="margin:0;background:#eef2f8;color:#15223a;font-family:Arial,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#eef2f8;">
+    <tr><td align="center" style="padding:24px 12px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border:1px solid #dce4ef;border-radius:14px;">
+        <tr><td style="padding:24px 28px;background:#142443;color:#fff;border-top:5px solid #436bf3;border-radius:12px 12px 0 0;">
+          <strong style="font-size:14px;letter-spacing:2px;">TRACK OPS</strong>
+          <p style="margin:8px 0 0;color:#c5d4f4;font-size:14px;">{{ track.name }} · {{ role_label }}</p>
+        </td></tr>
+        <tr><td style="padding:26px 28px;">
+          <h1 style="margin:0 0 16px;font-size:28px;line-height:1.2;">{{ 'Your password was reset' if is_reset else 'Your staff account is ready' }}</h1>
+          <p style="margin:0 0 18px;line-height:1.55;">Hi {{ employee.full_name }}, use the temporary password below to sign in. You’ll choose a new password before continuing.</p>
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f6fd;border:1px solid #dde6fb;border-radius:8px;">
+            <tr><td style="padding:16px;">
+              <p style="margin:0 0 4px;color:#405373;font-size:13px;">Email address</p>
+              <p style="margin:0 0 14px;overflow-wrap:anywhere;">{{ employee.email }}</p>
+              <p style="margin:0 0 4px;color:#405373;font-size:13px;">Temporary password</p>
+              <code style="font-size:16px;font-weight:bold;overflow-wrap:anywhere;">{{ temporary_password }}</code>
+            </td></tr>
+          </table>
+          <table role="presentation" cellspacing="0" cellpadding="0" style="margin:22px 0;">
+            <tr><td bgcolor="#2347cd" style="border-radius:8px;">
+              <a href="{{ login_url }}" style="display:inline-block;padding:13px 22px;color:#fff;font-weight:bold;text-decoration:none;">Sign in to Track Ops</a>
+            </td></tr>
+          </table>
+          {% if is_reset %}
+            <p style="margin:0;color:#405373;font-size:13px;line-height:1.5;">If you weren’t expecting this reset, contact your track office.</p>
+          {% endif %}
+        </td></tr>
+      </table>
+    </td></tr>
+  </table>
+</body>
+</html>

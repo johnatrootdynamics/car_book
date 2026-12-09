@@ -6,7 +6,7 @@ import ssl
 from email.message import EmailMessage
 from email.utils import formataddr
 
-from flask import current_app
+from flask import current_app, render_template
 from cryptography.fernet import Fernet, InvalidToken
 
 
@@ -266,6 +266,15 @@ def send_employee_login_email(
             f"Role: {role_label}\n\n"
             "When you sign in, you will be required to choose a new password before continuing.\n\n"
             f"Thanks,\n{track.name}"
+        ),
+        html_body=render_template(
+            "emails/employee_access.html",
+            employee=employee,
+            track=track,
+            login_url=login_url,
+            temporary_password=plaintext_password,
+            role_label=role_label,
+            is_reset=is_reset,
         ),
     )
 
