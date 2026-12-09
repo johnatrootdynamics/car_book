@@ -32,8 +32,8 @@
   {% endif %}
   <div class="app-shell">
     {% if current_user.is_authenticated %}
-    <button class="sidebar-toggle" type="button" aria-label="Open navigation" data-sidebar-toggle>
-      <i class="bi bi-list" aria-hidden="true"></i><span>Menu</span>
+    <button class="sidebar-toggle{% if is_admin %} sidebar-toggle-compact{% endif %}" type="button" aria-label="Toggle navigation" title="Toggle navigation" data-sidebar-toggle>
+      <i class="bi bi-list" aria-hidden="true"></i>{% if not is_admin %}<span>Menu</span>{% endif %}
     </button>
     <button class="sidebar-overlay" type="button" aria-label="Close navigation" data-sidebar-overlay></button>
     <aside class="sidebar">

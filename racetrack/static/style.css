@@ -6756,6 +6756,12 @@ details > summary { font-size: .92rem; }
 .enterprise-dashboard .enterprise-quick-card nav {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
 }
+.sidebar-toggle.sidebar-toggle-compact {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+  box-shadow: none;
+}
 .enterprise-dashboard .enterprise-quick-card nav a {
   min-height: 54px;
   border: 0;
