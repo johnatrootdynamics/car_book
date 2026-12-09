@@ -7551,6 +7551,42 @@ button.rental-slot-pill.selected { outline: 2px solid var(--ui-primary); outline
 }
 .settings-focused-header h2 { margin: 3px 0 2px; color: var(--ui-text); font-size: 1.45rem; }
 .settings-focused-header p { margin: 0; color: var(--ui-muted); font-size: .78rem; }
+.track-profile-header {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 4px 0;
+}
+.track-profile-header h2 { margin: 0; }
+.track-profile-page .track-profile-grid { align-items: start; }
+.track-profile-page .card { min-width: 0; }
+.track-profile-layout-section {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.track-profile-layout-section h4 { margin: 0 0 10px; }
+.track-profile-page .layout-mode-buttons,
+.track-profile-upload,
+.track-profile-upload .inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+}
+.track-profile-upload label { flex: 1 1 14rem; }
+.track-profile-page input[type="file"] {
+  max-width: 100%;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  font-weight: normal;
+}
+.track-profile-page input[type="file"]::file-selector-button {
+  padding: 5px 9px;
+  margin-inline-end: 8px;
+  font: inherit;
+}
 .settings-back-link {
   display: inline-flex;
   align-items: center;
