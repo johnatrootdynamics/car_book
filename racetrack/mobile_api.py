@@ -1514,6 +1514,21 @@ def me():
     return jsonify({"account": _account_payload(g.mobile_user)})
 
 
+@mobile_api_bp.get("/driver/profile")
+@mobile_login_required("user")
+def driver_profile():
+    driver = g.mobile_user
+    connections = DriverConnection.query.filter(
+        DriverConnection.status == "accepted",
+        or_(DriverConnection.user_one_id == driver.id, DriverConnection.user_two_id == driver.id),
+    ).count()
+    return jsonify({
+        **_community_user_payload(driver),
+        "driver_class": driver.driver_class,
+        "connections": connections,
+    })
+
+
 @mobile_api_bp.post("/auth/change-password")
 @mobile_login_required("user", "employee", "admin", "vendor", allow_password_change=True)
 def change_password():

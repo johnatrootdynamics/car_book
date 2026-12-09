@@ -17,11 +17,8 @@ type Destination = {
 
 const driverTools: Destination[] = [
   { title: 'Your garage', detail: 'Add and manage the cars you bring to the track', route: '/(tabs)/garage', symbol: 'car.fill' },
-  { title: 'Event tickets', detail: 'Shop driver and spectator admission', path: '/user/spectator/events', symbol: 'ticket.fill' },
-  { title: 'Private rentals', detail: 'Find and manage private track days', path: '/user/private-rentals', symbol: 'calendar.badge.plus' },
   { title: 'RFID tags', detail: 'Order, activate, and manage vehicle tags', route: '/rfid', symbol: 'wave.3.right' },
-  { title: 'Driver profile', detail: 'Public profile, follows, and account details', path: '/user/profile', symbol: 'person.crop.circle' },
-  { title: 'Account & security', detail: 'Account information, password, and sign out', route: '/account', symbol: 'lock.shield.fill' },
+  { title: 'Driver profile', detail: 'Your driver identity, connections, and account settings', route: '/driver-profile', symbol: 'person.crop.circle' },
 ];
 
 const staffDaily: Destination[] = [
@@ -98,7 +95,7 @@ export default function MoreScreen() {
         </Pressable>)}
       </Card>
     </View>)}
-    <Text style={styles.note}>{account.type === 'employee' ? 'These tools stay inside the TrackOps app.' : 'Some advanced tools open in a secure in-app window with your current permissions.'}</Text>
+    {account.type === 'admin' || account.type === 'vendor' ? <Text style={styles.note}>Some advanced tools open in a secure in-app window with your current permissions.</Text> : null}
   </Screen>;
 }
 
