@@ -254,14 +254,16 @@ def manage_records():
             cast(model.id, String).contains(search, autoescape=True),
             *(cast(getattr(model, field), String).icontains(search, autoescape=True) for field in fields),
         ))
-    page = query.order_by(model.id.desc()).paginate(per_page=30)
+    page = query.order_by(model.id.desc()).paginate(per_page=30, error_out=False)
+    if page.page > max(1, page.pages):
+        return redirect(url_for("admin.manage_records", category=category, q=search, page=max(1, page.pages)))
     return render_template(
         "admin/manage_records.html", categories=DELETABLE_RECORDS,
         category=category, fields=fields, search=search, page=page,
     )
 
 
-@admin_bp.route("/records/<category>/<int:record_id>/delete", methods=["GET", "POST"])
+@admin_bp.post("/records/<category>/<int:record_id>/delete")
 @login_required
 def remove_record(category, record_id):
     guard = require_admin()
@@ -269,36 +271,28 @@ def remove_record(category, record_id):
         return guard
     if category not in DELETABLE_RECORDS:
         abort(404)
-    label, model, fields = DELETABLE_RECORDS[category]
+    label, model, _ = DELETABLE_RECORDS[category]
     if model is EnterpriseAdmin and current_user.id == record_id:
         abort(403)
-    query = model.query.filter_by(id=record_id)
-    if request.method == "POST":
-        query = query.with_for_update()
-    record = query.first_or_404()
-    if request.method == "POST":
-        if request.form.get("confirmation") != f"DELETE {record_id}":
-            flash("Enter the confirmation exactly as shown.", "error")
-        else:
-            try:
-                delete_record(model.__table__, record_id)
-                db.session.commit()
-            except (IntegrityError, ValueError):
-                db.session.rollback()
-                current_app.logger.exception("Deletion failed for %s #%s", category, record_id)
-                flash("Related records prevented deletion. No changes were saved.", "error")
-            else:
-                if model is Track and session.get("impersonate_track_id") == record_id:
-                    session.pop("impersonate_track_id", None)
-                current_app.logger.info(
-                    "Enterprise admin %s deleted %s #%s", current_user.id, category, record_id
-                )
-                flash(f"Deleted record #{record_id} from {label}.", "success")
-                return redirect(url_for("admin.manage_records", category=category))
-    return render_template(
-        "admin/manage_records.html", category=category, fields=fields,
-        record=record, label=label,
-    )
+    model.query.filter_by(id=record_id).with_for_update().first_or_404()
+    try:
+        delete_record(model.__table__, record_id)
+        db.session.commit()
+    except (IntegrityError, ValueError):
+        db.session.rollback()
+        current_app.logger.exception("Deletion failed for %s #%s", category, record_id)
+        flash("Related records prevented deletion. No changes were saved.", "error")
+    else:
+        if model is Track and session.get("impersonate_track_id") == record_id:
+            session.pop("impersonate_track_id", None)
+        current_app.logger.info(
+            "Enterprise admin %s deleted %s #%s", current_user.id, category, record_id
+        )
+        flash(f"Deleted record #{record_id} from {label}.", "success")
+    return redirect(url_for(
+        "admin.manage_records", category=category,
+        q=request.args.get("q", "")[:255], page=request.args.get("page", 1, type=int),
+    ), code=303)
 
 
 def _available_waiver_templates_for_track(provider_templates, track_id):

@@ -1,21 +1,6 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="card">
-  {% if record is defined %}
-    <h2>Delete record #{{ record.id }}</h2>
-    <p>{{ label }}{% for field in fields %} · {{ record|attr(field) or '—' }}{% endfor %}</p>
-    <p>This permanently deletes the record and any records that require it. Optional references will be cleared. Deleting payment records does not issue refunds.</p>
-    <form method="post" class="form-grid">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <label>Type <strong>DELETE {{ record.id }}</strong> to confirm
-        <input name="confirmation" required autocomplete="off">
-      </label>
-      <div>
-        <button type="submit" class="btn danger-btn">Delete permanently</button>
-        <a class="btn btn-secondary" href="{{ url_for('admin.manage_records', category=category) }}">Cancel</a>
-      </div>
-    </form>
-  {% else %}
     <h2>Manage records</h2>
     <form method="get" class="form-grid">
       <label>Record type
@@ -40,7 +25,15 @@
                 {% if category == 'admins' and item.id == current_user.id %}
                   Your account
                 {% else %}
-                  <a class="btn btn-secondary btn-sm" href="{{ url_for('admin.remove_record', category=category, record_id=item.id) }}">Delete</a>
+                  <details>
+                    <summary class="btn btn-secondary btn-sm" aria-label="Delete record {{ item.id }}">Delete</summary>
+                    <p>Delete this record and its dependent records permanently?</p>
+                    <form method="post" action="{{ url_for('admin.remove_record', category=category, record_id=item.id, q=search, page=page.page) }}">
+                      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                      <button type="submit" class="btn danger-btn btn-sm">Confirm delete</button>
+                      <button type="button" class="btn btn-secondary btn-sm" data-cancel-record-delete>Cancel</button>
+                    </form>
+                  </details>
                 {% endif %}
               </td>
             </tr>
@@ -52,6 +45,14 @@
     </div>
     {% if page.has_prev %}<a href="{{ url_for('admin.manage_records', category=category, q=search, page=page.prev_num) }}">Previous</a>{% endif %}
     {% if page.has_next %}<a href="{{ url_for('admin.manage_records', category=category, q=search, page=page.next_num) }}">Next</a>{% endif %}
-  {% endif %}
 </section>
+<script>
+  document.querySelectorAll('[data-cancel-record-delete]').forEach((button) => {
+    button.addEventListener('click', () => {
+      const confirmation = button.closest('details');
+      confirmation.open = false;
+      confirmation.querySelector('summary').focus();
+    });
+  });
+</script>
 {% endblock %}
