@@ -121,6 +121,11 @@ def create_app():
     app.config["APPLE_SIGN_IN_CLIENT_ID"] = os.getenv(
         "APPLE_SIGN_IN_CLIENT_ID", "com.rootdynamics.trackops"
     )
+    app.config["APPLE_SIGN_IN_ADDITIONAL_CLIENT_IDS"] = tuple(
+        client_id.strip()
+        for client_id in os.getenv("APPLE_SIGN_IN_ADDITIONAL_CLIENT_IDS", "tech.trackops").split(",")
+        if client_id.strip()
+    )
     app.config["APPLE_SIGN_IN_TEAM_ID"] = os.getenv("APPLE_SIGN_IN_TEAM_ID", "")
     app.config["APPLE_SIGN_IN_KEY_ID"] = os.getenv("APPLE_SIGN_IN_KEY_ID", "")
     app.config["APPLE_SIGN_IN_PRIVATE_KEY"] = os.getenv(

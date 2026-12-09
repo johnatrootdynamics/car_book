@@ -7,6 +7,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from functools import wraps
 import hashlib
 from io import BytesIO
+import json
 import re
 import requests
 import secrets
@@ -412,6 +413,22 @@ def _reset_email(account, plaintext_password):
     return send_admin_login_email(account, plaintext_password, login_url, is_reset=True)
 
 
+def _apple_client_ids():
+    primary = current_app.config.get("APPLE_SIGN_IN_CLIENT_ID")
+    additional = current_app.config.get("APPLE_SIGN_IN_ADDITIONAL_CLIENT_IDS", ())
+    return tuple(client_id for client_id in (primary, *additional) if client_id)
+
+
+def _apple_refresh_tokens(identity):
+    if not identity.refresh_token_encrypted:
+        return {}
+    stored = decrypt_secret(identity.refresh_token_encrypted)
+    if stored.startswith("{"):
+        return json.loads(stored)
+    legacy_client_id = current_app.config.get("APPLE_SIGN_IN_CLIENT_ID")
+    return {legacy_client_id: stored} if legacy_client_id else {}
+
+
 def _delete_mobile_account(account):
     """Remove personal/community data and irreversibly disable the account.
 
@@ -436,17 +453,20 @@ def _delete_mobile_account(account):
     for identity in social_identities:
         if identity.provider == "apple" and identity.refresh_token_encrypted:
             try:
-                revoke_apple_refresh_token(
-                    decrypt_secret(identity.refresh_token_encrypted),
-                    current_app.config.get("APPLE_SIGN_IN_CLIENT_ID"),
-                    current_app.config.get("APPLE_SIGN_IN_TEAM_ID"),
-                    current_app.config.get("APPLE_SIGN_IN_KEY_ID"),
-                    current_app.config.get("APPLE_SIGN_IN_PRIVATE_KEY"),
-                )
-            except (RuntimeError, SocialAuthError):
-                current_app.logger.exception(
-                    "Could not revoke Sign in with Apple during account deletion"
-                )
+                refresh_tokens = _apple_refresh_tokens(identity)
+            except (RuntimeError, ValueError):
+                current_app.logger.exception("Could not read Sign in with Apple tokens during account deletion")
+                refresh_tokens = {}
+            for client_id, refresh_token in refresh_tokens.items():
+                try:
+                    revoke_apple_refresh_token(
+                        refresh_token, client_id,
+                        current_app.config.get("APPLE_SIGN_IN_TEAM_ID"),
+                        current_app.config.get("APPLE_SIGN_IN_KEY_ID"),
+                        current_app.config.get("APPLE_SIGN_IN_PRIVATE_KEY"),
+                    )
+                except SocialAuthError:
+                    current_app.logger.exception("Could not revoke Sign in with Apple during account deletion")
         db.session.delete(identity)
     PasswordResetRequest.query.filter_by(
         email_hash=hashlib.sha256(old_email.lower().encode()).hexdigest()
@@ -1243,7 +1263,7 @@ def login():
 def social_providers():
     return jsonify(
         {
-            "apple": bool(current_app.config.get("APPLE_SIGN_IN_CLIENT_ID")),
+            "apple": bool(_apple_client_ids()),
             "google": bool(
                 current_app.config.get("GOOGLE_OAUTH_CLIENT_ID")
                 and current_app.config.get("GOOGLE_OAUTH_CLIENT_SECRET")
@@ -1310,7 +1330,7 @@ def social_apple():
         return _json_error("Apple did not return an identity token.", 400, "missing_identity_token")
     try:
         identity = verify_apple_identity_token(
-            raw_token, current_app.config["APPLE_SIGN_IN_CLIENT_ID"]
+            raw_token, _apple_client_ids()
         )
         account = _social_account(
             "apple",
@@ -1322,7 +1342,6 @@ def social_apple():
         if authorization_code and all(
             current_app.config.get(key)
             for key in (
-                "APPLE_SIGN_IN_CLIENT_ID",
                 "APPLE_SIGN_IN_TEAM_ID",
                 "APPLE_SIGN_IN_KEY_ID",
                 "APPLE_SIGN_IN_PRIVATE_KEY",
@@ -1330,7 +1349,7 @@ def social_apple():
         ):
             refresh_token = exchange_apple_authorization_code(
                 authorization_code,
-                current_app.config["APPLE_SIGN_IN_CLIENT_ID"],
+                identity["audience"],
                 current_app.config["APPLE_SIGN_IN_TEAM_ID"],
                 current_app.config["APPLE_SIGN_IN_KEY_ID"],
                 current_app.config["APPLE_SIGN_IN_PRIVATE_KEY"],
@@ -1340,7 +1359,9 @@ def social_apple():
                     provider="apple", subject=identity["subject"]
                 ).first()
                 if linked_identity:
-                    linked_identity.refresh_token_encrypted = encrypt_secret(refresh_token)
+                    refresh_tokens = _apple_refresh_tokens(linked_identity)
+                    refresh_tokens[identity["audience"]] = refresh_token
+                    linked_identity.refresh_token_encrypted = encrypt_secret(json.dumps(refresh_tokens))
         return jsonify(_new_session(account, body.get("device_name")))
     except SocialAuthError as exc:
         db.session.rollback()

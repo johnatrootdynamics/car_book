@@ -129,7 +129,7 @@ def _apple_keys():
     return keys
 
 
-def verify_apple_identity_token(raw_token, audience):
+def verify_apple_identity_token(raw_token, audiences):
     header, claims, signature, signed_value = _jwt_parts(raw_token)
     if header.get("alg") != "RS256" or not header.get("kid"):
         raise SocialAuthError("The Apple identity token is invalid.")
@@ -147,14 +147,15 @@ def verify_apple_identity_token(raw_token, audience):
         public_key.verify(signature, signed_value, padding.PKCS1v15(), hashes.SHA256())
     except (InvalidSignature, KeyError, ValueError, TypeError) as exc:
         raise SocialAuthError("The Apple identity token signature is invalid.") from exc
-    if claims.get("iss") != APPLE_ISSUER or claims.get("aud") != audience:
+    audience = claims.get("aud")
+    if claims.get("iss") != APPLE_ISSUER or not isinstance(audience, str) or audience not in audiences:
         raise SocialAuthError("The Apple identity token was issued for another app.")
     if int(claims.get("exp") or 0) <= int(time.time()):
         raise SocialAuthError("The Apple identity token expired.")
     email = (claims.get("email") or "").strip().lower()
     if not claims.get("sub") or not email or claims.get("email_verified") not in (True, "true"):
         raise SocialAuthError("Apple did not provide a verified email address.")
-    return {"subject": claims["sub"], "email": email}
+    return {"subject": claims["sub"], "email": email, "audience": audience}
 
 
 def verify_google_identity_token(raw_token, audience):

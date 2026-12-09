@@ -46,7 +46,7 @@ npx eas-cli build --platform ios --profile development
 
 ## Build
 
-The bundle identifiers are `com.rootdynamics.trackops`. Configure an Expo account, then run:
+The iOS bundle identifier is `tech.trackops` and the Android package is `com.rootdynamics.trackops`. Configure an Expo account, then run:
 
 ```sh
 npx eas-cli build --platform all
@@ -62,6 +62,7 @@ Sign in with Apple account deletion revokes the provider token when these server
 
 ```env
 APPLE_SIGN_IN_CLIENT_ID=com.rootdynamics.trackops
+APPLE_SIGN_IN_ADDITIONAL_CLIENT_IDS=tech.trackops
 APPLE_SIGN_IN_TEAM_ID=YOUR_TEAM_ID
 APPLE_SIGN_IN_KEY_ID=YOUR_KEY_ID
 APPLE_SIGN_IN_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\n...\n-----END PRIVATE KEY-----"

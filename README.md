@@ -54,9 +54,9 @@ API base; their endpoints remain `/api/v1/scanners/*` and
 CarBook hostname because a redirect can drop POST bodies or authorization
 headers.
 
-The `com.rootdynamics.trackops` Apple/Android application identifier is kept
-intentionally. It identifies the existing store app and Sign in with Apple
-registration; it is not a website URL.
+The iOS App Store listing uses `tech.trackops`. Android uses
+`com.rootdynamics.trackops`, which also remains an accepted Sign in with Apple
+audience for the earlier iPhone and iPad test builds.
 
 ## Browser privacy
 

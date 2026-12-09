@@ -1,5 +1,6 @@
 import unittest
 from datetime import date, datetime, timedelta
+from unittest.mock import patch
 
 from flask import Flask
 from werkzeug.security import generate_password_hash
@@ -13,6 +14,7 @@ from racetrack.models import (
     Employee,
     EnterpriseAdmin,
     Event,
+    SocialLoginIdentity,
     SocialPost,
     Track,
     TrackRun,
@@ -23,6 +25,7 @@ from racetrack.models import (
     VendorAccount,
     db,
 )
+from racetrack.services.email_service import encrypt_secret
 
 
 class AppReviewSafetyTest(unittest.TestCase):
@@ -286,6 +289,44 @@ class AppReviewSafetyTest(unittest.TestCase):
             self.assertEqual(deleted.first_name, "Deleted")
             self.assertTrue(deleted.email.endswith("@deleted.invalid"))
             self.assertEqual(DriverConnection.query.count(), 0)
+
+    def test_apple_store_sign_in_keeps_legacy_token_for_account_deletion(self):
+        self.app.config.update(
+            APPLE_SIGN_IN_ADDITIONAL_CLIENT_IDS=("tech.trackops",),
+            APPLE_SIGN_IN_TEAM_ID="test-team",
+            APPLE_SIGN_IN_KEY_ID="test-key",
+            APPLE_SIGN_IN_PRIVATE_KEY="test-private-key",
+        )
+        with self.app.app_context():
+            db.session.add(SocialLoginIdentity(
+                provider="apple", subject="apple-subject", account_type="user",
+                account_id=self.alex_id, email="alex@example.test",
+                refresh_token_encrypted=encrypt_secret("legacy-refresh-token"),
+            ))
+            db.session.commit()
+
+        apple_identity = {"subject": "apple-subject", "email": "alex@example.test", "audience": "tech.trackops"}
+        with (
+            patch("racetrack.mobile_api.verify_apple_identity_token", return_value=apple_identity) as verify,
+            patch("racetrack.mobile_api.exchange_apple_authorization_code", return_value="store-refresh-token") as exchange,
+        ):
+            signed_in = self.client.post("/api/v1/mobile/auth/social/apple", json={
+                "identity_token": "apple-identity-token", "authorization_code": "apple-code",
+            })
+            self.assertEqual(signed_in.status_code, 200, signed_in.json)
+            verify.assert_called_once_with("apple-identity-token", ("com.rootdynamics.trackops", "tech.trackops"))
+            exchange.assert_called_once_with("apple-code", "tech.trackops", "test-team", "test-key", "test-private-key")
+
+        with patch("racetrack.mobile_api.revoke_apple_refresh_token") as revoke:
+            response = self.client.delete(
+                "/api/v1/mobile/account", headers=self._headers(signed_in.json["access_token"]),
+                json={"confirmation": "DELETE"},
+            )
+            self.assertEqual(response.status_code, 200, response.json)
+            self.assertCountEqual(
+                [call.args[:2] for call in revoke.call_args_list],
+                [("legacy-refresh-token", "com.rootdynamics.trackops"), ("store-refresh-token", "tech.trackops")],
+            )
 
     def test_every_mobile_account_type_can_delete_its_account(self):
         with self.app.app_context():
