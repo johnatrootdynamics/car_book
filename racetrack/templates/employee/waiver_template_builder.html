@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
-<div class="settings-focused-page waiver-library-page">
-  <header class="settings-focused-header waiver-library-header">
+<div class="settings-focused-page waiver-library-page settings-detail-page">
+  <header class="settings-detail-header settings-detail-header-actions">
     <a class="settings-back-link" href="{{ url_for('employee.settings') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Settings</a>
     <div><span>Driver requirements</span><h2>Waivers</h2><p>Manage the waivers available to this track and choose the default.</p></div>
     <a class="btn" href="{{ url_for('employee.waiver_template_builder', add=1) }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> Add waiver</a>

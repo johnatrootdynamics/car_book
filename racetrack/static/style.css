@@ -7551,6 +7551,50 @@ button.rental-slot-pill.selected { outline: 2px solid var(--ui-primary); outline
 }
 .settings-focused-header h2 { margin: 3px 0 2px; color: var(--ui-text); font-size: 1.45rem; }
 .settings-focused-header p { margin: 0; color: var(--ui-muted); font-size: .78rem; }
+.settings-detail-page :is(.settings-detail-header, .settings-focused-header) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.settings-detail-page .settings-detail-header-actions {
+  flex-flow: row wrap;
+  align-items: end;
+}
+.settings-detail-header-actions > .settings-back-link { flex-basis: 100%; }
+.settings-detail-header-actions > div { flex: 1 1 16rem; }
+.settings-detail-page .settings-detail-header :is(h1, h2) {
+  margin: 0;
+  color: var(--ui-text);
+  font-size: 1.45rem;
+}
+.settings-detail-page .settings-detail-header p {
+  margin: 4px 0 0;
+  color: var(--ui-muted);
+}
+.settings-detail-page :is(.staff-create-form, .inspection-rule-form, .driver-class-create-form, .scanner-pair-form) {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 10px;
+}
+.settings-detail-page :is(.staff-create-form, .inspection-rule-form, .driver-class-create-form, .scanner-pair-form) > label {
+  flex: 1 1 11rem;
+  min-width: 0;
+}
+.settings-detail-page :is(.staff-create-form, .inspection-rule-form, .driver-class-create-form, .scanner-pair-form) > .btn {
+  width: auto;
+  min-width: 0;
+  padding: 8px 12px;
+}
+.settings-detail-page :is(.scanner-page-nav, .waiver-list-actions) { flex-wrap: wrap; }
+.settings-detail-page .waiver-add-options { align-items: start; }
+.settings-detail-page .waiver-add-option > .btn { justify-self: start; }
 .track-profile-header {
   display: grid;
   justify-items: start;

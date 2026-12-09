@@ -97,7 +97,7 @@
   </details>
 {% endmacro %}
 {% block content %}
-<div class="track-settings-page">
+<div class="track-settings-page settings-detail-page">
 {% if not settings_section %}
 <section class="card track-settings-header">
   <div class="row-space">
@@ -168,7 +168,6 @@
 <header class="settings-focused-header">
   <a class="settings-back-link" href="{{ url_for('employee.settings') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Settings</a>
   <div>
-    <span>Track operations</span>
     <h2>Driver Classes</h2>
     <p>Manage the class names available throughout {{ track.name }}.</p>
   </div>
@@ -233,7 +232,6 @@
 <header class="settings-focused-header">
   <a class="settings-back-link" href="{{ url_for('employee.settings') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Settings</a>
   <div>
-    <span>Checkout</span>
     <h2>Payment Providers</h2>
     <p>Configure checkout providers, credentials, and test mode.</p>
   </div>

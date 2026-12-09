@@ -5,10 +5,10 @@
   ('track_exit', 'Exit zone', 'Records vehicles leaving the course.', 'bi-box-arrow-right'),
   ('unassigned', 'Unassigned', 'Registered devices waiting for a zone.', 'bi-dash-circle')
 ] %}
-<div class="ui-page ui-page-wide scanner-hub-page">
-  <header class="page-header scanner-hub-header">
+<div class="ui-page ui-page-wide scanner-hub-page settings-detail-page">
+  <header class="settings-detail-header">
     <div>
-      <span class="event-page-kicker">RFID operations</span>
+      <a class="settings-back-link" href="{{ url_for('employee.settings') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Settings</a>
       <h1>Track scanners</h1>
       <p>Assign each scanner to a zone, then monitor vehicle reads in real time.</p>
     </div>
