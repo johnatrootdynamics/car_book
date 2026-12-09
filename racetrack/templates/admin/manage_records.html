@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="card">
+  {% if record is defined %}
+    <h2>Delete record #{{ record.id }}</h2>
+    <p>{{ label }}{% for field in fields %} · {{ record|attr(field) or '—' }}{% endfor %}</p>
+    <p>This permanently deletes the record and any records that require it. Optional references will be cleared. Deleting payment records does not issue refunds.</p>
+    <form method="post" class="form-grid">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Type <strong>DELETE {{ record.id }}</strong> to confirm
+        <input name="confirmation" required autocomplete="off">
+      </label>
+      <div>
+        <button type="submit" class="btn danger-btn">Delete permanently</button>
+        <a class="btn btn-secondary" href="{{ url_for('admin.manage_records', category=category) }}">Cancel</a>
+      </div>
+    </form>
+  {% else %}
+    <h2>Manage records</h2>
+    <form method="get" class="form-grid">
+      <label>Record type
+        <select name="category">
+          {% for key, entry in categories.items() %}
+            <option value="{{ key }}"{% if key == category %} selected{% endif %}>{{ entry[0] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Search by ID or record details <input name="q" value="{{ search }}" maxlength="255"></label>
+      <button class="btn" type="submit">Search</button>
+    </form>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>ID</th>{% for field in fields %}<th>{{ field|replace('_', ' ')|capitalize }}</th>{% endfor %}<th>Action</th></tr></thead>
+        <tbody>
+          {% for item in page.items %}
+            <tr>
+              <td>{{ item.id }}</td>
+              {% for field in fields %}<td>{{ item|attr(field) or '—' }}</td>{% endfor %}
+              <td>
+                {% if category == 'admins' and item.id == current_user.id %}
+                  Your account
+                {% else %}
+                  <a class="btn btn-secondary btn-sm" href="{{ url_for('admin.remove_record', category=category, record_id=item.id) }}">Delete</a>
+                {% endif %}
+              </td>
+            </tr>
+          {% else %}
+            <tr><td colspan="{{ fields|length + 2 }}">No records found.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if page.has_prev %}<a href="{{ url_for('admin.manage_records', category=category, q=search, page=page.prev_num) }}">Previous</a>{% endif %}
+    {% if page.has_next %}<a href="{{ url_for('admin.manage_records', category=category, q=search, page=page.next_num) }}">Next</a>{% endif %}
+  {% endif %}
+</section>
+{% endblock %}

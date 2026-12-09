@@ -1,5 +1,6 @@
 from flask import (
     Blueprint,
+    abort,
     current_app,
     flash,
     redirect,
@@ -9,7 +10,8 @@ from flask import (
     url_for,
 )
 from flask_login import current_user, login_required
-from sqlalchemy import or_
+from sqlalchemy import String, cast, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 from email_validator import EmailNotValidError, validate_email
 from werkzeug.security import generate_password_hash
@@ -21,12 +23,14 @@ from decimal import Decimal, InvalidOperation
 from .forms import TrackCreateForm, WaiverTemplateForm
 from .models import (
     Car,
+    CommunityGroup,
     CommunityReport,
     DriverTicketOrder,
     DriverWaiver,
     Employee,
     EnterpriseAdmin,
     EnterprisePaymentMethod,
+    Event,
     EventRegistration,
     PrivateRentalBooking,
     RfidTag,
@@ -34,14 +38,19 @@ from .models import (
     RfidTagOrderItem,
     RfidTagSettings,
     SpectatorOrder,
+    SocialComment,
+    SocialPost,
+    SocialShare,
     SystemEmailSettings,
     SystemWalletSettings,
     Track,
+    TrackRun,
     TrackWaiverTemplate,
     User,
     VendorAccount,
     db,
 )
+from .services.admin_deletion import delete_record
 from .security import generate_random_password
 from .services.boldsign_service import list_templates
 from .services.email_service import (
@@ -204,6 +213,92 @@ def require_admin():
         flash("Enterprise admin access required.", "error")
         return redirect(url_for("auth.home"))
     return None
+
+
+DELETABLE_RECORDS = {
+    "posts": ("Posts", SocialPost, ("title",)),
+    "comments": ("Comments", SocialComment, ("body",)),
+    "shares": ("Shares", SocialShare, ()),
+    "groups": ("Community groups", CommunityGroup, ("name",)),
+    "drivers": ("Drivers", User, ("first_name", "last_name", "email")),
+    "employees": ("Track employees", Employee, ("full_name", "email")),
+    "vendors": ("Vendors", VendorAccount, ("business_name", "email")),
+    "admins": ("Enterprise admins", EnterpriseAdmin, ("full_name", "email")),
+    "tracks": ("Race tracks", Track, ("name",)),
+    "events": ("Events", Event, ("event_name",)),
+    "runs": ("Runs", TrackRun, ("status", "started_at", "track_id", "event_id")),
+    "cars": ("Cars", Car, ("make", "model", "car_year")),
+    "registrations": ("Registrations", EventRegistration, ("event_id", "user_id")),
+    "waivers": ("Driver waivers", DriverWaiver, ("status", "driver_id", "event_id")),
+    "waiver-templates": ("Waiver templates", TrackWaiverTemplate, ("title", "track_id")),
+    "driver-orders": ("Driver ticket orders", DriverTicketOrder, ("event_id", "user_id", "payment_status")),
+    "spectator-orders": ("Spectator orders", SpectatorOrder, ("order_number",)),
+    "rentals": ("Rental bookings", PrivateRentalBooking, ("status", "user_id")),
+}
+
+
+@admin_bp.get("/records")
+@login_required
+def manage_records():
+    guard = require_admin()
+    if guard:
+        return guard
+    category = request.args.get("category", "posts")
+    if category not in DELETABLE_RECORDS:
+        abort(404)
+    _, model, fields = DELETABLE_RECORDS[category]
+    search = request.args.get("q", "").strip()[:255]
+    query = model.query
+    if search:
+        query = query.filter(or_(
+            cast(model.id, String).contains(search, autoescape=True),
+            *(cast(getattr(model, field), String).icontains(search, autoescape=True) for field in fields),
+        ))
+    page = query.order_by(model.id.desc()).paginate(per_page=30)
+    return render_template(
+        "admin/manage_records.html", categories=DELETABLE_RECORDS,
+        category=category, fields=fields, search=search, page=page,
+    )
+
+
+@admin_bp.route("/records/<category>/<int:record_id>/delete", methods=["GET", "POST"])
+@login_required
+def remove_record(category, record_id):
+    guard = require_admin()
+    if guard:
+        return guard
+    if category not in DELETABLE_RECORDS:
+        abort(404)
+    label, model, fields = DELETABLE_RECORDS[category]
+    if model is EnterpriseAdmin and current_user.id == record_id:
+        abort(403)
+    query = model.query.filter_by(id=record_id)
+    if request.method == "POST":
+        query = query.with_for_update()
+    record = query.first_or_404()
+    if request.method == "POST":
+        if request.form.get("confirmation") != f"DELETE {record_id}":
+            flash("Enter the confirmation exactly as shown.", "error")
+        else:
+            try:
+                delete_record(model.__table__, record_id)
+                db.session.commit()
+            except (IntegrityError, ValueError):
+                db.session.rollback()
+                current_app.logger.exception("Deletion failed for %s #%s", category, record_id)
+                flash("Related records prevented deletion. No changes were saved.", "error")
+            else:
+                if model is Track and session.get("impersonate_track_id") == record_id:
+                    session.pop("impersonate_track_id", None)
+                current_app.logger.info(
+                    "Enterprise admin %s deleted %s #%s", current_user.id, category, record_id
+                )
+                flash(f"Deleted record #{record_id} from {label}.", "success")
+                return redirect(url_for("admin.manage_records", category=category))
+    return render_template(
+        "admin/manage_records.html", category=category, fields=fields,
+        record=record, label=label,
+    )
 
 
 def _available_waiver_templates_for_track(provider_templates, track_id):
