@@ -2,8 +2,14 @@ from datetime import datetime
 from time import time
 
 import requests
+from flask import current_app, url_for
 
 ONLINE_PAYMENT_PROVIDERS = {"stripe", "paypal"}
+
+
+def payment_webhook_url(provider):
+    origin = (current_app.config.get("PAYMENT_WEBHOOK_BASE_URL") or "https://www.trackops.tech").rstrip("/")
+    return f"{origin}{url_for(f'user.{provider}_webhook')}"
 
 
 def payment_is_confirmed(payment_status, provider, amount_cents, transaction_id):

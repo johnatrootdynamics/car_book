@@ -75,7 +75,7 @@ from .services.event_removal_service import (
     clear_reviewed_calendar, remove_reviewed_events, review_event_removal, review_rental_removal,
 )
 from .services.order_service import filter_order_rows, format_money, load_order_rows, summarize_orders
-from .services.payment_service import effective_payment_status, payment_is_confirmed
+from .services.payment_service import effective_payment_status, payment_is_confirmed, payment_webhook_url
 from .services.rental_calendar_service import (
     RentalScheduleApprovalRequired, closed_rental_dates, create_private_opening, customer_rental_slots,
     lock_rental_track, office_rental_booking, prepare_public_event_date,
@@ -1934,16 +1934,6 @@ def settings():
             item.provider: item
             for item in TrackPaymentMethod.query.filter_by(track_id=track.id).all()
         }
-    app_base_url = (current_app.config.get("APP_BASE_URL") or "").rstrip("/")
-    paypal_webhook_path = url_for("user.paypal_webhook")
-    if app_base_url:
-        paypal_webhook_url = f"{app_base_url}{paypal_webhook_path}"
-    else:
-        forwarded_scheme = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
-        public_scheme = forwarded_scheme if forwarded_scheme in {"http", "https"} else request.scheme
-        if public_scheme == "http" and request.host.split(":", 1)[0] not in {"localhost", "127.0.0.1"}:
-            public_scheme = "https"
-        paypal_webhook_url = f"{public_scheme}://{request.host}{paypal_webhook_path}"
     return render_template(
         "employee/settings.html",
         track=track,
@@ -1952,7 +1942,7 @@ def settings():
         payment_methods=payment_methods,
         payment_provider_choices=PAYMENT_PROVIDER_CHOICES,
         payment_provider_docs=PAYMENT_PROVIDER_DOCS,
-        paypal_webhook_url=paypal_webhook_url,
+        paypal_webhook_url=payment_webhook_url("paypal"),
         can_manage_settings=can_manage_settings,
         settings_section=settings_section,
         class_options=_track_class_options(track.id) if can_manage_settings else [],

@@ -43,9 +43,12 @@ python app.py
 ## Production origin
 
 The canonical website and API origin is `https://www.trackops.tech`. Production
-must set `APP_BASE_URL=https://www.trackops.tech` so payment webhooks, OAuth
-callbacks, waiver links, email links, and mobile web handoffs all use the same
-host.
+must set `APP_BASE_URL=https://www.trackops.tech` so OAuth callbacks, waiver
+links, email links, and mobile web handoffs use this host.
+
+Payment setup defaults to `https://www.trackops.tech` for PayPal and Stripe
+webhooks. Set `PAYMENT_WEBHOOK_BASE_URL` to another HTTPS origin only when it
+serves the webhook POST routes directly.
 
 Native builds default to this origin through `mobile/lib/config.ts`. RFID
 scanners and track cameras must also use `https://www.trackops.tech` as their

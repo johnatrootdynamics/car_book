@@ -68,7 +68,7 @@ from .services.email_service import (
 )
 from .services.wallet_service import get_wallet_configuration
 from .services.order_service import filter_order_rows, format_money, load_order_rows, summarize_orders
-from .services.payment_service import effective_payment_status
+from .services.payment_service import effective_payment_status, payment_webhook_url
 from .services.ticket_service import ensure_order_ticket_codes
 
 
@@ -490,12 +490,6 @@ def settings():
             "mode": current_app.config.get("PAYPAL_MODE", "live"),
         },
     }
-    app_base_url = (current_app.config.get("APP_BASE_URL") or "").rstrip("/")
-    forwarded_scheme = request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip()
-    public_scheme = forwarded_scheme if forwarded_scheme in {"http", "https"} else request.scheme
-    if public_scheme == "http" and request.host.split(":", 1)[0] not in {"localhost", "127.0.0.1"}:
-        public_scheme = "https"
-    public_base_url = app_base_url or f"{public_scheme}://{request.host}"
     return render_template(
         "admin/settings.html",
         smtp_settings=smtp_settings,
@@ -505,8 +499,8 @@ def settings():
         enterprise_payment_providers=ENTERPRISE_PAYMENT_PROVIDERS,
         enterprise_payment_docs=ENTERPRISE_PAYMENT_DOCS,
         enterprise_env_status=enterprise_env_status,
-        stripe_webhook_url=f"{public_base_url}{url_for('user.stripe_webhook')}",
-        paypal_webhook_url=f"{public_base_url}{url_for('user.paypal_webhook')}",
+        stripe_webhook_url=payment_webhook_url("stripe"),
+        paypal_webhook_url=payment_webhook_url("paypal"),
     )
 
 

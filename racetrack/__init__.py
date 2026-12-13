@@ -88,6 +88,7 @@ def create_app():
     app.config["APP_BASE_URL"] = os.getenv(
         "APP_BASE_URL", "https://www.trackops.tech"
     ).rstrip("/")
+    app.config["PAYMENT_WEBHOOK_BASE_URL"] = os.getenv("PAYMENT_WEBHOOK_BASE_URL", "")
     configure_browser_privacy(
         app,
         secure_cookies=os.getenv("SESSION_COOKIE_SECURE", "true").lower()

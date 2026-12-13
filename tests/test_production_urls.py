@@ -1,6 +1,9 @@
 import unittest
 from pathlib import Path
 
+from racetrack.services.payment_service import payment_webhook_url
+from test_browser_privacy import make_privacy_test_app
+
 
 ROOT = Path(__file__).resolve().parents[1]
 LEGACY_APP_HOST = "carbook.root-dynamics.com"
@@ -42,6 +45,17 @@ class ProductionUrlTests(unittest.TestCase):
             CANONICAL_APP_ORIGIN,
             (ROOT / "racetrack" / "__init__.py").read_text(encoding="utf-8"),
         )
+
+    def test_payment_webhooks_use_the_webhook_origin(self):
+        app = make_privacy_test_app()
+        app.config["APP_BASE_URL"] = f"https://{LEGACY_APP_HOST}"
+        with app.test_request_context(base_url="http://proxy.example.test"):
+            for provider in ("paypal", "stripe"):
+                with self.subTest(provider=provider):
+                    self.assertEqual(payment_webhook_url(provider),
+                                     f"{CANONICAL_APP_ORIGIN}/user/payments/{provider}/webhook")
+            app.config["PAYMENT_WEBHOOK_BASE_URL"] = "https://trackops.tech/"
+            self.assertEqual(payment_webhook_url("paypal"), "https://trackops.tech/user/payments/paypal/webhook")
 
 
 if __name__ == "__main__":
