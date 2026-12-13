@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='rental-planning.css', v='20261213-schedule') }}">{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='rental-planning.css', v='20261213-reopen') }}">{% endblock %}
 {% block content %}
 {% macro date_action(action, label) %}
   <form method="post" class="rental-inline-action" action="{{ url_for('employee.private_rental_override', month=calendar.month_value) }}">
@@ -42,6 +42,19 @@
           <a href="{{ url_for('employee.private_rentals', month=calendar.next_value) }}" aria-label="Next month"><i class="bi bi-chevron-right" aria-hidden="true"></i></a>
         </nav>
       </div>
+      {% if closed_dates %}
+        <details class="rental-reopen-dates">
+          <summary>Reopen closed dates ({{ closed_dates|length }})</summary>
+          <form method="post" action="{{ url_for('employee.private_rental_reopen_dates', month=calendar.month_value) }}" data-reopen-dates>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <button class="btn btn-secondary btn-sm" type="button" data-select-all-closed hidden>Select all closed dates</button>
+            <div class="rental-reopen-checks">
+              {% for day in closed_dates %}<label><input type="checkbox" name="date" value="{{ day.isoformat() }}"> {{ day.strftime('%a, %b %-d') }}</label>{% endfor %}
+            </div>
+            <button class="btn btn-sm" type="submit" data-reopen-submit>Reopen selected dates</button>
+          </form>
+        </details>
+      {% endif %}
       <div class="rental-calendar" role="grid" aria-label="{{ calendar.label }} private rental availability">
         {% for weekday in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}<div class="rental-weekday" role="columnheader">{{ weekday }}</div>{% endfor %}
         {% for week in calendar.weeks %}
@@ -111,8 +124,8 @@
             <a class="btn btn-secondary" href="{{ calendar_url }}">Cancel</a>
           </div>
         </form>
-      {% elif future and selected_day <= last_selectable_day and selected_rule and selected_rule.blocked %}
-        {{ date_action('reset', 'Reopen date') }}
+      {% elif future and selected_rule and selected_rule.blocked %}
+        {{ date_action('reopen', 'Reopen date') }}
       {% elif future and (not selected_event or selected_event.event_type == 'private') %}
         <div class="rental-rule-actions rental-day-actions">
           <a class="btn btn-secondary btn-sm" href="{{ url_for('employee.private_rental_schedule', month=calendar.month_value, day=day_iso) }}">Add sessions</a>
@@ -141,3 +154,4 @@
   {% endif %}
 </div>
 {% endblock %}
+{% block scripts %}{% if closed_dates %}<script src="{{ url_for('static', filename='rental-planning.js', v='20261213-reopen') }}" defer></script>{% endif %}{% endblock %}

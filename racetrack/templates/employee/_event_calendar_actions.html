@@ -6,7 +6,7 @@
       <strong data-calendar-count aria-live="polite">0 dates selected</strong>
       <p>Click or drag across dates. You can also enter a range.</p>
     </div>
-    <button type="button" class="btn btn-secondary btn-sm" data-calendar-clear disabled>Clear</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-calendar-clear disabled>Clear selection</button>
   </div>
   <details class="calendar-range">
     <summary>Enter a date range</summary>
@@ -18,8 +18,7 @@
   </details>
   <p role="alert" data-calendar-error hidden></p>
   <div class="calendar-selection-buttons">
-    <button type="submit" name="action" value="open" class="btn btn-sm" disabled>Set private availability</button>
-    <button type="submit" name="action" value="close" class="btn btn-secondary btn-sm" disabled>Close private openings</button>
-    <button type="submit" name="action" value="remove" class="btn btn-secondary btn-sm" disabled>Review event removal</button>
+    <button type="submit" name="action" value="remove" class="btn btn-secondary btn-sm" disabled>Clear Events</button>
+    <button type="submit" name="action" value="open" class="btn btn-sm" disabled>Add Private Day Slots</button>
   </div>
 </form>

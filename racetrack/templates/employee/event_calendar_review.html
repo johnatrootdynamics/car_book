@@ -4,8 +4,8 @@
 <div class="events-page calendar-review">
   <header class="events-page-header">
     <div>
-      <h2>{{ 'Review event removal' if action == 'remove' else 'Review private day closures' }}</h2>
-      <p class="muted-line">{% if action == 'remove' %}Deleting an event is permanent. Events with tickets, registrations, or activity are kept.{% else %}Closing a date hides its private openings. Dates with a booking or active checkout are kept.{% endif %}</p>
+      <h2>Clear Events</h2>
+      <p class="muted-line">Choose which public events to delete. Events with tickets, registrations, or activity are kept.</p>
     </div>
     <a class="btn btn-secondary" href="{{ url_for('employee.events_index', month=month, selected=dates) }}">Back to selection</a>
   </header>
@@ -29,10 +29,10 @@
         {% endfor %}
       </ul>
     {% else %}
-      <p>{{ 'There are no events on the selected dates.' if action == 'remove' else 'There are no private openings to close on the selected dates.' }}</p>
+      <p>There are no events on the selected dates.</p>
     {% endif %}
     {% if count %}
-      <button type="submit" class="btn {{ 'danger-btn' if action == 'remove' else '' }}">{{ 'Delete selected events' if action == 'remove' else 'Close selected dates' }}</button>
+      <button type="submit" class="btn danger-btn">Delete selected events</button>
     {% endif %}
   </form>
 </div>

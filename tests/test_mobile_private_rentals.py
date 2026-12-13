@@ -8,17 +8,19 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 
+from itsdangerous import URLSafeTimedSerializer
+
 from racetrack import csrf
 from racetrack.employee_routes import employee_bp
 from racetrack.mobile_api import _access_token, _local_today, mobile_api_bp
 from racetrack.models import (
     Car, DriverTicketOrder, DriverWaiver, Employee, Event, EventRegistration, PrivateRentalBooking,
-    PrivateRentalInvitation, PrivateRentalSlot, SocialPost, Track, TrackPaymentMethod, TrackWaiverTemplate,
-    User, UserBlock, db,
+    PrivateRentalDateOverride, PrivateRentalInvitation, PrivateRentalPolicy, PrivateRentalSlot, SocialPost,
+    Track, TrackPaymentMethod, TrackWaiverTemplate, User, UserBlock, db,
 )
 from racetrack.security import credential_fingerprint
 from racetrack.services.demo_data_service import create_demo_track
-from racetrack.services.rental_calendar_service import prepare_public_event_date, refresh_rental_calendar
+from racetrack.services.rental_calendar_service import prepare_public_event_date, refresh_rental_calendar, reopen_rental_dates
 from racetrack.services.rental_operations_service import _provider_refund
 from racetrack.services.rental_service import RentalInviteError
 from test_browser_privacy import PageMarkup, make_privacy_test_app
@@ -704,13 +706,21 @@ class MobilePrivateRentalsTest(unittest.TestCase):
             self.assertIsNone(db.session.get(Event, another_empty))
             self.assertTrue(all(db.session.get(Event, item) is not None for item in (late, paid, private, unrelated)))
 
-    def test_calendar_selection_prefills_wizard_and_closes_manual_openings_reversibly(self):
-        first = self.today + timedelta(days=91)
+    def test_calendar_selection_prefills_wizard_and_reopens_only_selected_dates(self):
+        first = (self.today + timedelta(days=91)).replace(day=10)
         second = first + timedelta(days=1)
+        third = second + timedelta(days=1)
+        offset = (first - self.today).days
         with self.app.app_context():
-            self.slot("Manual opening", 91)
-            self.slot("Second manual opening", 91, hour=13)
-            self.book(self.slot("Held opening", 92), self.driver_ids[1])
+            self.slot("Manual opening", offset)
+            self.slot("Second manual opening", offset, hour=13)
+            self.book(self.slot("Held opening", offset + 1), self.driver_ids[1])
+            self.slot("Still closed", offset + 2)
+            db.session.add_all([
+                PrivateRentalDateOverride(track_id=self.track_id, date=first, blocked=True, start_time=time(10),
+                                          end_time=time(12), price_cents=18000, driver_limit=12),
+                PrivateRentalDateOverride(track_id=self.track_id, date=third, blocked=True),
+            ])
             db.session.commit()
 
         origin = "https://localhost"
@@ -720,28 +730,58 @@ class MobilePrivateRentalsTest(unittest.TestCase):
             session.update(self.staff_web_session)
         page = self.client.get(calendar, base_url=origin)
         csrf_token = PageMarkup(page.get_data(as_text=True)).csrf_token
+        self.assertIn(b"Clear Events", page.data)
+        self.assertIn(b"Add Private Day Slots", page.data)
+        self.assertNotIn(b"Close private openings", page.data)
+        self.assertNotIn(b"Review event removal", page.data)
         headers = {"Referer": origin + calendar}
         selected = {"csrf_token": csrf_token, "dates": f"{first},{second}"}
         wizard = self.client.post(route, base_url=origin, headers=headers, data={**selected, "action": "open"},
                                   follow_redirects=True)
         self.assertIn(f'data-picked-dates=\'["{first}", "{second}"]\''.encode(), wizard.data)
-        preview = self.client.post(route, base_url=origin, headers=headers, data={**selected, "action": "close"})
-        self.assertIn(b"2 openings", preview.data)
-        self.assertIn(b"Has a booking or active checkout", preview.data)
-        review = re.search(r'name="review" value="([^"]+)"', preview.get_data(as_text=True)).group(1)
+        serializer = URLSafeTimedSerializer(self.app.secret_key, salt="office-calendar-action")
+        old_review = serializer.dumps({"track": self.track_id, "account": self.staff_web_session["_user_id"],
+                                       "action": "close", "targets": [first.isoformat(), second.isoformat()]})
         self.client.post(route, base_url=origin, headers=headers, data={
-            "csrf_token": csrf_token, "review": review, "target": [first.isoformat(), second.isoformat()],
+            "csrf_token": csrf_token, "review": old_review, "target": [first.isoformat(), second.isoformat()],
         })
         listings = f"{self.route}/private-rentals"
         driver = self.client.get(listings, headers=self.driver_headers)
         self.assertFalse(any(row["date"] == first.isoformat() for row in driver.json["rentals"]))
         hold = self.client.get(listings, headers=self.other_headers)
         self.assertTrue(any(row["date"] == second.isoformat() and row["status"] == "held" for row in hold.json["rentals"]))
-        reopened = self.client.put(self.staff_route + "/override", headers=self.staff_headers,
-                                   json={"action": "reset", "date": first.isoformat()})
-        self.assertEqual(reopened.status_code, 200, reopened.json)
+        rental_calendar = f"/employee/private-rentals?month={first:%Y-%m}"
+        page = self.client.get(rental_calendar, base_url=origin)
+        self.assertIn(b"Reopen closed dates (2)", page.data)
+        reopened = self.client.post(f"/employee/private-rentals/reopen-dates?month={first:%Y-%m}", base_url=origin,
+                                    headers={"Referer": origin + rental_calendar},
+                                    data={"csrf_token": csrf_token, "date": [first.isoformat()]}, follow_redirects=True)
+        self.assertIn(b"Reopened private availability on 1 date.", reopened.data)
+        self.assertIn(b"Reopen closed dates (1)", reopened.data)
         driver = self.client.get(listings, headers=self.driver_headers)
         self.assertEqual(sum(row["date"] == first.isoformat() for row in driver.json["rentals"]), 2)
+        self.assertFalse(any(row["date"] == third.isoformat() for row in driver.json["rentals"]))
+        with self.app.app_context():
+            rule = db.session.get(PrivateRentalDateOverride, (self.track_id, first))
+            self.assertEqual((rule.blocked, rule.start_time, rule.price_cents), (False, time(10), 18000))
+
+    def test_reopening_automatic_dates_restores_hours_around_public_events(self):
+        today = self.today + timedelta(days=90)
+        other_day = today + timedelta(days=1)
+        with self.app.app_context(), patch("racetrack.services.rental_calendar_service.rental_today", return_value=today):
+            db.session.add_all([
+                PrivateRentalPolicy(track_id=self.track_id, enabled=True, booking_days=2,
+                                    start_time=time(9), end_time=time(17), price_cents=25000, driver_limit=10),
+                PrivateRentalDateOverride(track_id=self.track_id, date=today, blocked=True, start_time=time(11),
+                                          end_time=time(15), price_cents=19500, driver_limit=8),
+                PrivateRentalDateOverride(track_id=self.track_id, date=other_day, blocked=True),
+                Event(track_id=self.track_id, event_date=other_day, event_name="Public event"),
+            ])
+            db.session.commit()
+            self.assertEqual(reopen_rental_dates(self.track_id, [today, other_day]), 2)
+            open_slot = PrivateRentalSlot.query.filter_by(track_id=self.track_id, is_active=True, automatic=True).one()
+            self.assertEqual((open_slot.slot_date, open_slot.start_time, open_slot.end_time, open_slot.price_cents),
+                             (today, time(11), time(15), 19500))
 
     @patch("racetrack.user_routes._safe_send_email")
     def test_rolling_schedule_keeps_the_second_session_bookable(self, send_email):

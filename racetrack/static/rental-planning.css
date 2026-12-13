@@ -34,6 +34,12 @@
 .rental-day-state.is-held { color: var(--brand-warning); }
 .rental-day-state.is-booked { color: var(--brand-accent); }
 .rental-remaining-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--brand-success); }
+.rental-reopen-dates { margin-bottom: 12px; padding: 10px; background: var(--ui-surface-blue); border: 1px solid var(--ui-border); border-radius: 7px; }
+.rental-reopen-dates summary { width: fit-content; color: var(--brand-accent); cursor: pointer; font-size: .85rem; font-weight: 750; }
+.rental-reopen-dates form { display: grid; justify-items: start; gap: 9px; margin-top: 10px; }
+.rental-reopen-checks { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.rental-reopen-checks label { display: flex; align-items: center; gap: 5px; margin: 0; font-size: .8rem; }
+.rental-reopen-checks input { width: auto; }
 .rental-planning-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 133px), 1fr)); gap: 8px; }
 .rental-planning-fields label { min-width: 0; }
 .rental-planning-fields input { width: 100%; min-width: 0; }

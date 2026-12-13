@@ -168,3 +168,25 @@ if (wizard) {
     event.preventDefault()
   })
 }
+
+const reopen = document.querySelector('[data-reopen-dates]')
+
+if (reopen) {
+  const dates = [...reopen.querySelectorAll('input[type="checkbox"]')]
+  const selectAll = reopen.querySelector('[data-select-all-closed]')
+  const submit = reopen.querySelector('[data-reopen-submit]')
+
+  function updateSelection() {
+    selectAll.textContent = dates.every(date => date.checked) ? 'Clear selection' : 'Select all closed dates'
+    submit.disabled = !dates.some(date => date.checked)
+  }
+
+  selectAll.hidden = false
+  selectAll.addEventListener('click', () => {
+    const checked = !dates.every(date => date.checked)
+    for (const date of dates) date.checked = checked
+    updateSelection()
+  })
+  reopen.addEventListener('change', updateSelection)
+  updateSelection()
+}

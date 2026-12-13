@@ -22,15 +22,17 @@ def rental_today():
     return datetime.now(timezone).date()
 
 
-def rental_date(value):
+def rental_date(value, *, max_days=366):
     try:
         if not isinstance(value, str) or len(value) != 10:
             raise ValueError
         day = date.fromisoformat(value)
     except ValueError:
         raise RentalInviteError("Choose a valid calendar date.", "invalid_date", 400) from None
-    if day < rental_today() or day > rental_today() + timedelta(days=366):
-        raise RentalInviteError("Choose a date within the next year.", "invalid_date", 400)
+    today = rental_today()
+    if day < today or (max_days is not None and day > today + timedelta(days=max_days)):
+        message = "Choose an upcoming date." if max_days is None else "Choose a date within the next year."
+        raise RentalInviteError(message, "invalid_date", 400)
     return day
 
 
@@ -294,49 +296,25 @@ def save_rental_override(track_id, day, action, values):
     db.session.commit()
 
 
-def review_rental_closure(track_id, dates, *, for_update=False):
-    query = PrivateRentalSlot.query.filter(
-        PrivateRentalSlot.track_id == track_id, PrivateRentalSlot.slot_date.in_(dates),
-    ).order_by(PrivateRentalSlot.slot_date, PrivateRentalSlot.id)
-    if for_update:
-        query = query.populate_existing().with_for_update()
-    slots = query.all()
-    bookings = active_bookings_by_slot([slot.id for slot in slots], for_update=for_update)
-    blocked = {day for (day,) in db.session.query(PrivateRentalDateOverride.date).filter(
-        PrivateRentalDateOverride.track_id == track_id, PrivateRentalDateOverride.date.in_(dates),
-        PrivateRentalDateOverride.blocked.is_(True),
-    ).all()}
-    counts = {}
-    reserved = set()
-    for slot in slots:
-        if slot.id in bookings:
-            reserved.add(slot.slot_date)
-        elif slot.is_active:
-            counts[slot.slot_date] = counts.get(slot.slot_date, 0) + 1
-    return [
-        (day, counts.get(day, 0), "Has a booking or active checkout" if day in reserved else None)
-        for day in sorted(counts.keys() | reserved) if day not in blocked
-    ]
-
-
-def close_reviewed_rental_dates(track_id, dates):
+def reopen_rental_dates(track_id, dates):
     lock_rental_track(track_id)
     today = rental_today()
-    closed = 0
-    for day, _count, reason in review_rental_closure(track_id, dates, for_update=True):
-        if day < today or reason:
-            continue
-        override = _day_override(track_id, day)
-        if not override:
-            override = PrivateRentalDateOverride(track_id=track_id, date=day)
-            db.session.add(override)
-        override.blocked = True
-        closed += 1
+    overrides = PrivateRentalDateOverride.query.filter(
+        PrivateRentalDateOverride.track_id == track_id,
+        PrivateRentalDateOverride.date.in_(dates),
+        PrivateRentalDateOverride.date >= today,
+        PrivateRentalDateOverride.blocked.is_(True),
+    ).with_for_update().all()
+    for override in overrides:
+        if override.start_time is not None and override.end_time is not None:
+            override.blocked = False
+        else:
+            db.session.delete(override)
     policy = _policy(track_id)
-    if policy and policy.enabled:
+    if overrides and policy and policy.enabled:
         _refresh_locked(policy, today)
     db.session.commit()
-    return closed
+    return len(overrides)
 
 
 def rental_day_is_unavailable(slot, booking=None):

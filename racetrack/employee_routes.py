@@ -75,8 +75,8 @@ from .services.event_removal_service import remove_reviewed_events, review_event
 from .services.order_service import filter_order_rows, format_money, load_order_rows, summarize_orders
 from .services.payment_service import effective_payment_status, payment_is_confirmed
 from .services.rental_calendar_service import (
-    close_reviewed_rental_dates, customer_rental_slots, lock_rental_track, office_rental_booking, prepare_public_event_date,
-    refresh_rental_calendar, rental_date, review_rental_closure,
+    customer_rental_slots, lock_rental_track, office_rental_booking, prepare_public_event_date,
+    refresh_rental_calendar, rental_date, reopen_rental_dates,
     rental_policy_payload, rental_today, reschedule_private_day, save_rental_override, save_rental_policy, save_rental_schedule,
 )
 from .services.rental_operations_service import can_refund_rental, notify_private_day_move, refund_private_day
@@ -850,25 +850,23 @@ def events_calendar_actions():
             return redirect(back)
         if payload["track"] != track_id or payload["account"] != current_user.get_id():
             return redirect(back)
+        if payload["action"] != "remove":
+            flash("That action is no longer available on the Events calendar.", "info")
+            return redirect(back)
         selected = set(request.form.getlist("target"))
-        if not selected.intersection(payload["targets"]):
+        targets = {int(key): value for key, value in payload["targets"].items() if key in selected}
+        if not targets:
             flash("No items were selected for the action.", "info")
             return redirect(back)
         try:
-            if payload["action"] == "remove":
-                targets = {int(key): value for key, value in payload["targets"].items() if key in selected}
-                changed = remove_reviewed_events(track_id, targets)
-                message = f"Deleted {changed} {'event' if changed == 1 else 'events'}."
-            else:
-                targets = [date.fromisoformat(value) for value in payload["targets"] if value in selected]
-                changed = close_reviewed_rental_dates(track_id, targets)
-                message = f"Closed private availability on {changed} {'date' if changed == 1 else 'dates'}."
+            changed = remove_reviewed_events(track_id, targets)
         except (IntegrityError, OperationalError) as error:
             db.session.rollback()
             if isinstance(error, OperationalError) and (not error.orig.args or error.orig.args[0] not in (1205, 1213)):
                 raise
             flash("The calendar changed before the action could finish. Review your selection again.", "error")
         else:
+            message = f"Cleared {changed} {'event' if changed == 1 else 'events'}."
             if changed < len(targets):
                 message += f" {len(targets) - changed} changed after review and were skipped."
             flash(message, "success" if changed else "info")
@@ -890,20 +888,12 @@ def events_calendar_actions():
                 flash("Only dates within the next year were added to the wizard.", "info")
             return redirect(url_for("employee.private_rental_schedule", month=month, day=upcoming[0],
                                     dates=",".join(upcoming)))
-    elif action in {"remove", "close"}:
-        if action == "remove":
-            events = review_event_removal(track_id, dates=dates)
-            rows = [(event.event_date, event.event_name, reason, event.id) for event, reason in events]
-            targets = {str(event.id): event.event_date.isoformat() for event, reason in events if not reason}
-        else:
-            refresh_rental_calendar(track_id)
-            today = rental_today()
-            openings = review_rental_closure(track_id, [day for day in dates if day >= today])
-            rows = [(day, f"{count} {'opening' if count == 1 else 'openings'}" if count else "Private rental", reason, day.isoformat())
-                    for day, count, reason in openings]
-            targets = [day.isoformat() for day, _count, reason in openings if not reason]
+    elif action == "remove":
+        events = review_event_removal(track_id, dates=dates)
+        rows = [(event.event_date, event.event_name, reason, event.id) for event, reason in events]
+        targets = {str(event.id): event.event_date.isoformat() for event, reason in events if not reason}
         token = serializer.dumps({"track": track_id, "account": current_user.get_id(), "action": action, "targets": targets})
-        return render_template("employee/event_calendar_review.html", action=action, rows=rows, count=len(targets),
+        return render_template("employee/event_calendar_review.html", rows=rows, count=len(targets),
                                token=token, month=month, dates=",".join(day.isoformat() for day in dates))
     return redirect(back)
 
@@ -998,6 +988,8 @@ def private_rentals():
     events_by_date = {}
     for event in calendar_events:
         events_by_date.setdefault(event.event_date, event)
+    blocked_days = (date.fromisoformat(value) for value, rule in policy["overrides"].items() if rule["blocked"])
+    closed_dates = sorted(day for day in blocked_days if day >= today and day.replace(day=1) == calendar["first"])
     return render_template(
         "employee/private_rentals.html",
         track=track,
@@ -1007,6 +999,7 @@ def private_rentals():
         bookings_by_slot=bookings_by_slot,
         skipped_dates=skipped_dates,
         rental_policy=policy,
+        closed_dates=closed_dates,
         selected_day=selected_day,
         events_by_date=events_by_date,
         today=today,
@@ -1014,6 +1007,37 @@ def private_rentals():
         panel=request.args.get("panel"),
         money=format_money,
     )
+
+
+@employee_bp.post("/private-rentals/reopen-dates")
+@login_required
+def private_rental_reopen_dates():
+    guard = require_office_staff()
+    if guard:
+        return guard
+    today = rental_today()
+    calendar = rental_month_context(request.args.get("month"), today=today)
+    back = url_for("employee.private_rentals", month=calendar["month_value"])
+    try:
+        dates = _calendar_selected_dates(",".join(request.form.getlist("date")))
+        if any(day < today or day.replace(day=1) != calendar["first"] for day in dates):
+            raise ValueError
+    except ValueError:
+        flash("Select closed dates from this month.", "error")
+        return redirect(back)
+    try:
+        count = reopen_rental_dates(active_track_id(), dates)
+    except OperationalError as error:
+        db.session.rollback()
+        if not error.orig.args or error.orig.args[0] not in (1205, 1213):
+            raise
+        flash("The calendar is being updated. Try reopening those dates again.", "error")
+        return redirect(back)
+    if count:
+        flash(f"Reopened private availability on {count} {'date' if count == 1 else 'dates'}.", "success")
+    else:
+        flash("The selected dates are already unblocked.", "info")
+    return redirect(back)
 
 
 @employee_bp.post("/private-rentals/automatic")
@@ -1092,8 +1116,11 @@ def private_rental_override():
     action = request.form.get("action")
     panel = None
     try:
-        day = rental_date(raw_date)
-        save_rental_override(active_track_id(), day, action, request.form)
+        day = rental_date(raw_date, max_days=None) if action == "reopen" else rental_date(raw_date)
+        if action == "reopen":
+            reopen_rental_dates(active_track_id(), [day])
+        else:
+            save_rental_override(active_track_id(), day, action, request.form)
         flash("Private day availability updated.", "success")
     except RentalInviteError as error:
         flash(str(error), "error")
