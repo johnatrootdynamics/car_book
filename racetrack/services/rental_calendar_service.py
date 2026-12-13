@@ -305,7 +305,7 @@ def _publish_dated_sessions(track_id, dates, sessions, *, name, created_by_emplo
     for terms in sessions:
         created, conflicts = stage_rental_availability(
             track_id, eligible, name=name, created_by_employee_id=created_by_employee_id,
-            reopen_automatic_on=closed_days, **terms,
+            approved_closed_dates=closed_days, **terms,
         )
         added += len(created)
         published_dates.update(created)

@@ -13,7 +13,7 @@
     <section class="card rental-planning-card rental-wizard-card">
       <h3>{{ result.added }} {{ 'opening added' if result.added == 1 else 'openings added' }}</h3>
       {% if result.reopened %}<p>Reopened private availability on {{ result.reopened }} {{ 'date' if result.reopened == 1 else 'dates' }}.</p>{% endif %}
-      <details>
+      <details open>
         <summary>{{ result.skipped|length }} {{ 'opening' if result.skipped|length == 1 else 'openings' }} skipped</summary>
         <ul>
           {% for session in result.skipped[:20] %}

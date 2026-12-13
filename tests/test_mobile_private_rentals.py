@@ -354,9 +354,9 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         result = self.client.post(route, headers=self.staff_headers, json=request_body)
         self.assertEqual(result.status_code, 201, result.json)
         self.assertEqual(result.json["month"]["value"], f"{next_month:%Y-%m}")
-        self.assertEqual(result.json["created_dates"], [dates[0], dates[2], dates[5]])
+        self.assertEqual(result.json["created_dates"], [dates[0], dates[2], dates[4], dates[5]])
         self.assertEqual([(row["date"], row["code"]) for row in result.json["skipped"]], [
-            (dates[1], "event_conflict"), (dates[3], "rental_conflict"), (dates[4], "duplicate_slot"),
+            (dates[1], "event_conflict"), (dates[3], "rental_conflict"),
         ])
         self.assertIn("All-day race", result.json["skipped"][0]["message"])
 
@@ -366,7 +366,7 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertEqual([row["date"] for row in repeated.json["skipped"]], dates)
         listed = self.client.get(f"{self.route}/private-rentals", headers=self.driver_headers)
         published = [row for row in listed.json["rentals"] if row["name"] == request_body["name"]]
-        self.assertEqual([row["date"] for row in published], [dates[0], dates[2], dates[5]])
+        self.assertEqual([row["date"] for row in published], [dates[0], dates[2], dates[4], dates[5]])
         self.assertTrue(all((row["price"], row["driver_limit"]) == (175.50, 12) for row in published))
 
     def test_batch_validation_and_permissions_preserve_single_day_checkout(self):
@@ -607,6 +607,9 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         start = boundary - timedelta(days=1)
         end = boundary + timedelta(days=2)
         with self.app.app_context():
+            removed = self.slot("Previously removed afternoon", (start - self.today).days, hour=12, active=False)
+            removed.end_time = time(17)
+            removed_id = removed.id
             db.session.add(Event(track_id=self.track_id, event_date=boundary, event_name="All-day race"))
             db.session.commit()
 
@@ -638,6 +641,7 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertEqual(created.status_code, 200)
         self.assertIn(b"6 openings added", created.data)
         self.assertIn(b"2 openings skipped", created.data)
+        self.assertIn(b"<details open>", created.data)
         self.assertIn(b"A public event is scheduled.", created.data)
         self.assertIn(b"0 openings added", publish().data)
         with self.app.app_context():
@@ -649,6 +653,15 @@ class MobilePrivateRentalsTest(unittest.TestCase):
                 for day in (start, boundary + timedelta(days=1), end)
                 for hour, price, drivers in ((9, 17550, 12), (12, 28750, 18))
             ])
+            self.assertEqual((slots[1].id, slots[1].is_active), (removed_id, True))
+
+        calendar = self.client.get(f"/employee/events?month={start:%Y-%m}", base_url=origin).get_data(as_text=True)
+        cell = calendar.split(f'data-calendar-date="{start.isoformat()}"', 1)[1].split('data-calendar-date', 1)[0]
+        self.assertEqual(cell.count('class="unified-calendar-item is-available"'), 2)
+        self.assertIn("9:00 AM", cell)
+        self.assertIn("12:00 PM", cell)
+        availability = self.client.get(f"/employee/private-rentals?month={start:%Y-%m}", base_url=origin)
+        self.assertIn(f'{start:%B %-d, %Y}, 2 open'.encode(), availability.data)
 
         single = publish(dates=[(end + timedelta(days=1)).isoformat()], sessions=sessions[:1])
         self.assertEqual(single.status_code, 302)

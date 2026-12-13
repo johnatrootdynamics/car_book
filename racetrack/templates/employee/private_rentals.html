@@ -61,18 +61,19 @@
           {% for day in week %}
             {% set day_event = events_by_date.get(day) %}
             {% set day_rule = rental_policy.overrides.get(day.isoformat()) %}
-            {% set activity = namespace(open=false, held=false, booked=false) %}
+            {% set activity = namespace(open=0, held=false, booked=false) %}
             {% for slot in slots_by_date.get(day, []) %}
               {% set booking = bookings_by_slot.get(slot.id) %}
-              {% if not booking %}{% set activity.open = true %}
+              {% if not booking %}{% set activity.open = activity.open + 1 %}
               {% elif booking.status == 'confirmed' %}{% set activity.booked = true %}
               {% else %}{% set activity.held = true %}{% endif %}
             {% endfor %}
             {% set status = 'Booked' if activity.booked else 'Held' if activity.held else 'Blocked' if day_rule and day_rule.blocked else 'Event' if day_event else 'Open' if activity.open else '' %}
+            {% set status_label = (activity.open ~ ' open') if status == 'Open' else status %}
             <div class="rental-calendar-day {% if day.month != calendar.first.month %}outside-month{% endif %} {% if day == today %}is-today{% endif %} {% if day == selected_day %}is-selected{% endif %}" role="gridcell">
-              <a href="{{ url_for('employee.private_rentals', month=day.strftime('%Y-%m'), day=day.isoformat(), _anchor='rental-day') }}" aria-label="{{ day.strftime('%B %-d, %Y') }}{% if status %}, {{ status }}{% endif %}" {% if day == selected_day %}aria-current="date"{% endif %}>
+              <a href="{{ url_for('employee.private_rentals', month=day.strftime('%Y-%m'), day=day.isoformat(), _anchor='rental-day') }}" aria-label="{{ day.strftime('%B %-d, %Y') }}{% if status_label %}, {{ status_label }}{% endif %}" {% if day == selected_day %}aria-current="date"{% endif %}>
                 <span>{{ day.day }}</span>
-                {% if status %}<small class="rental-day-state is-{{ status|lower }}">{{ status }}{% if activity.open and (activity.held or activity.booked) %}<span class="rental-remaining-dot" title="Openings remain" aria-label="Openings remain"></span>{% endif %}</small>{% endif %}
+                {% if status %}<small class="rental-day-state is-{{ status|lower }}">{{ status_label }}{% if activity.open and (activity.held or activity.booked) %}<span class="rental-remaining-dot" title="Openings remain" aria-label="Openings remain"></span>{% endif %}</small>{% endif %}
               </a>
             </div>
           {% endfor %}
