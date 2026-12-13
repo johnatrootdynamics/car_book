@@ -1,4 +1,3 @@
-import { SymbolView } from 'expo-symbols';
 import { useRef } from 'react';
 import { PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -6,12 +5,12 @@ import { palette } from '@/lib/theme';
 
 export type DriverSpace = 'track' | 'social';
 
-const spaces: { value: DriverSpace; label: string; symbol: string }[] = [
-  { value: 'track', label: 'Track', symbol: 'flag.checkered' },
-  { value: 'social', label: 'Social', symbol: 'person.2.fill' },
+const spaces: { value: DriverSpace; label: string }[] = [
+  { value: 'track', label: 'Track' },
+  { value: 'social', label: 'Social' },
 ];
 
-export function DriverSpaceSwitch({ active, onChange, compact = false }: { active: DriverSpace; onChange: (space: DriverSpace) => void; compact?: boolean }) {
+export function DriverSpaceSwitch({ active, onChange }: { active: DriverSpace; onChange: (space: DriverSpace) => void }) {
   const activeRef = useRef(active);
   const onChangeRef = useRef(onChange);
   activeRef.current = active;
@@ -30,37 +29,30 @@ export function DriverSpaceSwitch({ active, onChange, compact = false }: { activ
     onPanResponderTerminationRequest: () => true,
   })).current;
 
-  return <View style={[styles.wrap, compact && styles.compactWrap]}>
-    <View style={[styles.switch, compact && styles.compactSwitch]} {...panResponder.panHandlers}>
-      {spaces.map(space => {
-        const selected = active === space.value;
-        return <Pressable
-          key={space.value}
-          accessibilityRole="tab"
-          accessibilityState={{ selected }}
-          accessibilityLabel={`${space.label} space`}
-          onPress={() => onChange(space.value)}
-          style={({ pressed }) => [styles.option, compact && styles.compactOption, selected && styles.optionActive, pressed && styles.pressed]}
-        >
-          <SymbolView name={{ ios: space.symbol, android: space.symbol, web: space.symbol } as any} tintColor={selected ? 'white' : palette.muted} size={17} />
+  return <View accessibilityRole="tablist" style={styles.switch} {...panResponder.panHandlers}>
+    {spaces.map(space => {
+      const selected = active === space.value;
+      return <Pressable
+        key={space.value}
+        accessibilityRole="tab"
+        accessibilityState={{ selected }}
+        onPress={() => onChange(space.value)}
+        style={({ pressed }) => [styles.option, pressed && styles.pressed]}
+      >
+        <View style={[styles.pill, selected && styles.pillActive]}>
           <Text style={[styles.label, selected && styles.labelActive]}>{space.label}</Text>
-        </Pressable>;
-      })}
-    </View>
-    {!compact ? <Text style={styles.hint}>Tap or swipe to switch spaces</Text> : null}
+        </View>
+      </Pressable>;
+    })}
   </View>;
 }
 
 const styles = StyleSheet.create({
-  wrap: { gap: 6 },
-  compactWrap: { width: '100%', gap: 0 },
-  switch: { flexDirection: 'row', minHeight: 46, padding: 4, borderRadius: 15, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surface },
-  compactSwitch: { minHeight: 42, borderRadius: 14 },
-  option: { flex: 1, minHeight: 38, borderRadius: 11, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 7 },
-  compactOption: { minHeight: 34, borderRadius: 10 },
-  optionActive: { backgroundColor: palette.navy },
-  label: { color: palette.muted, fontSize: 13, fontWeight: '900' },
-  labelActive: { color: 'white' },
-  hint: { color: palette.muted, fontSize: 10, fontWeight: '600', textAlign: 'center' },
+  switch: { alignSelf: 'flex-start', flexDirection: 'row', paddingHorizontal: 3, borderRadius: 999, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surface },
+  option: { minWidth: 64, minHeight: 44, paddingVertical: 4, justifyContent: 'center' },
+  pill: { borderRadius: 999, paddingHorizontal: 12, paddingVertical: 8, alignItems: 'center' },
+  pillActive: { backgroundColor: palette.accentSoft },
+  label: { color: palette.muted, fontSize: 13, fontWeight: '800' },
+  labelActive: { color: palette.accent },
   pressed: { opacity: .68 },
 });

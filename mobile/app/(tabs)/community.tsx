@@ -1,8 +1,8 @@
 import * as ImagePicker from 'expo-image-picker';
 import { SymbolView } from 'expo-symbols';
 import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { ActivityIndicator, Alert, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Card, Empty, Field, Loading, Screen, SectionTitle, ui } from '@/components/ui';
@@ -95,7 +95,7 @@ function Avatar({ user, size = 44 }: { user: CommunityUser; size?: number }) {
   </View>;
 }
 
-export function CommunityExperience({ onShowTrack }: { onShowTrack?: () => void }) {
+export function CommunityExperience({ spaceSwitch }: { spaceSwitch?: ReactNode }) {
   const { api } = useAuth();
   const [data, setData] = useState<CommunityPayload | null>(null);
   const [mode, setMode] = useState<MainView>('feed');
@@ -297,12 +297,26 @@ export function CommunityExperience({ onShowTrack }: { onShowTrack?: () => void 
     ],
   );
 
-  if (!data && !error) return <Loading />;
-  if (!data) return <Screen><Empty title="Community unavailable" detail={error} /></Screen>;
+  if (!data) {
+    if (!spaceSwitch && !error) return <Loading />;
+    return <Screen header={spaceSwitch}>
+      {error
+        ? <Empty title="Community unavailable" detail={error} />
+        : <ActivityIndicator color={palette.accent} accessibilityLabel="Loading Social" />}
+    </Screen>;
+  }
 
   const requestCount = data.received_requests.length;
-  return <Screen>
-    <SocialHeader mode={mode} requestCount={requestCount} onShowTrack={onShowTrack} onActivity={() => setMode('activity')} onCompose={() => setComposerOpen(true)} />
+  const header = <SocialHeader
+    mode={mode}
+    requestCount={requestCount}
+    spaceSwitch={spaceSwitch}
+    onActivity={() => setMode('activity')}
+    onCompose={() => setComposerOpen(true)}
+  />;
+
+  return <Screen header={spaceSwitch ? header : undefined}>
+    {spaceSwitch ? null : header}
     <SocialShortcuts
       mode={mode}
       requestCount={requestCount}
@@ -366,12 +380,9 @@ export function CommunityExperience({ onShowTrack }: { onShowTrack?: () => void 
   </Screen>;
 }
 
-function SocialHeader({ mode, requestCount, onShowTrack, onActivity, onCompose }: { mode: MainView; requestCount: number; onShowTrack?: () => void; onActivity: () => void; onCompose: () => void }) {
-  return <View style={styles.instagramHeader}>
-    <View style={styles.instagramTitleRow}>
-      {onShowTrack ? <Pressable accessibilityRole="button" accessibilityLabel="Back to Track" onPress={onShowTrack} style={({ pressed }) => [styles.backToTrack, pressed && styles.pressed]}><SymbolView name={{ ios: 'chevron.left', android: 'chevron.left', web: 'chevron.left' } as any} tintColor={palette.accent} size={15} /><Text style={styles.backToTrackText}>Track</Text></Pressable> : null}
-      <Text style={styles.instagramTitle}>Social</Text>
-    </View>
+function SocialHeader({ mode, requestCount, spaceSwitch, onActivity, onCompose }: { mode: MainView; requestCount: number; spaceSwitch?: ReactNode; onActivity: () => void; onCompose: () => void }) {
+  return <View style={[styles.instagramHeader, !spaceSwitch && styles.standaloneHeader]}>
+    {spaceSwitch || <Text style={styles.instagramTitle}>Social</Text>}
     <View style={styles.instagramActions}>
       <Pressable accessibilityRole="button" accessibilityLabel="Create post" onPress={onCompose} style={({ pressed }) => [styles.instagramAction, pressed && styles.pressed]}><SymbolView name={{ ios: 'plus.app', android: 'add_box', web: 'add_box' } as any} tintColor={palette.ink} size={25} /></Pressable>
       <Pressable accessibilityRole="button" accessibilityLabel="Activity" onPress={onActivity} style={({ pressed }) => [styles.instagramAction, mode === 'activity' && styles.instagramActionActive, pressed && styles.pressed]}>
@@ -557,13 +568,11 @@ export default function CommunityScreen() {
 }
 
 const styles = StyleSheet.create({
-  instagramHeader: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderBottomWidth: 1, borderBottomColor: palette.line, paddingBottom: 10 },
-  instagramTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  backToTrack: { minHeight: 38, flexDirection: 'row', alignItems: 'center', gap: 3 },
-  backToTrackText: { color: palette.accent, fontSize: 13, fontWeight: '800' },
+  instagramHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  standaloneHeader: { minHeight: 48, borderBottomWidth: 1, borderBottomColor: palette.line, paddingBottom: 10 },
   instagramTitle: { color: palette.ink, fontSize: 27, fontWeight: '900', letterSpacing: -.6 },
   instagramActions: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  instagramAction: { position: 'relative', width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  instagramAction: { position: 'relative', width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   instagramActionActive: { backgroundColor: palette.accentSoft },
   headerBadge: { position: 'absolute', top: 1, right: 0, minWidth: 16, height: 16, borderRadius: 8, paddingHorizontal: 3, backgroundColor: palette.primary, borderWidth: 2, borderColor: palette.canvas, alignItems: 'center', justifyContent: 'center' },
   headerBadgeText: { color: 'white', fontSize: 8, fontWeight: '900' },
