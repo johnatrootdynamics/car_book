@@ -1,15 +1,18 @@
 {% extends "base.html" %}
 {% block content %}
 <div class="events-page">
-<section class="events-page-header">
-  <div class="row-space">
-    <div>
-      <h2>Events</h2>
-      <p class="muted-line">Plan and manage track days at {{ track.name }}.</p>
-    </div>
-    {% if is_office_staff %}<a class="btn" href="{{ url_for('employee.event_new') }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> Create Event</a>{% endif %}
+<header class="events-page-header">
+  <div>
+    <h2>Events</h2>
+    <p class="muted-line">Plan and manage track days at {{ track.name }}.</p>
   </div>
-</section>
+  {% if is_office_staff %}
+  <div class="header-actions">
+    <a class="btn btn-secondary" href="{{ url_for('employee.private_rentals', month=calendar.month_value) }}"><i class="bi bi-calendar-plus" aria-hidden="true"></i> Set private day availability</a>
+    <a class="btn" href="{{ url_for('employee.event_new') }}"><i class="bi bi-plus-lg" aria-hidden="true"></i> Create Event</a>
+  </div>
+  {% endif %}
+</header>
 
 {% set calendar_endpoint = 'employee.events_index' %}{% set calendar_audience = 'employee' %}{% include 'shared/unified_calendar.html' %}
 
