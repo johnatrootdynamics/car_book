@@ -1,11 +1,11 @@
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import * as WebBrowser from 'expo-web-browser';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
 import { cartPrice, CheckoutCart, CheckoutFooter, CheckoutItem, CheckoutNotice, CheckoutPayment, CheckoutVehicle } from '@/components/CheckoutCart';
 import { Button, Card, Empty, Loading, Screen, ui } from '@/components/ui';
 import { timeLabel } from '@/lib/format';
+import { openPaymentCheckout, supportsPayPalAppSwitch, type PaymentCheckout } from '@/lib/payment-checkout';
 import { palette } from '@/lib/theme';
 import type { Car, RentalSlot } from '@/lib/types';
 import { useAuth } from '@/providers/AuthProvider';
@@ -29,7 +29,7 @@ type CheckoutDetails = {
   booking: Booking | null;
 };
 
-type CheckoutResponse = { booking: Booking; checkout_url: string | null; return_url: string };
+type CheckoutResponse = PaymentCheckout & { booking: Booking };
 
 export default function PrivateRentalCheckoutScreen() {
   const { id, booking_id } = useLocalSearchParams<{ id: string; booking_id?: string }>();
@@ -95,11 +95,11 @@ export default function PrivateRentalCheckoutScreen() {
     if (!checkout) return;
     const result = await api<CheckoutResponse>(path, {
       method: 'POST',
-      body: JSON.stringify({ car_id: carId, payment_method: provider, price_cents: Math.round(checkout.slot.price * 100) }),
+      body: JSON.stringify({ car_id: carId, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch, price_cents: Math.round(checkout.slot.price * 100) }),
     });
     setBooking(result.booking);
     if (result.checkout_url) {
-      await WebBrowser.openAuthSessionAsync(result.checkout_url, result.return_url);
+      await openPaymentCheckout(result, account?.email);
       await refreshBooking(result.booking.id);
     }
   }

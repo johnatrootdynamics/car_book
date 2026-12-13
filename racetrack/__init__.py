@@ -2,7 +2,7 @@ import os
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from flask import Flask, session
+from flask import Flask, jsonify, session
 from flask_login import LoginManager, user_logged_in
 from flask_wtf.csrf import CSRFProtect
 from dotenv import load_dotenv
@@ -60,6 +60,26 @@ def load_user(user_id):
 def create_app():
     load_dotenv()
     app = Flask(__name__)
+
+    @app.get("/.well-known/apple-app-site-association")
+    def apple_app_site_association():
+        return jsonify({"applinks": {"details": [{
+            "appIDs": ["G3MHJLWY72.tech.trackops", "G3MHJLWY72.com.rootdynamics.trackops"],
+            "components": [{"/": "/api/v1/mobile/paypal-app/*"}],
+        }]}})
+
+    @app.get("/.well-known/assetlinks.json")
+    def android_app_site_association():
+        fingerprints = os.getenv("ANDROID_APP_LINK_SHA256_FINGERPRINTS", "")
+        fingerprints = [value.strip().upper() for value in fingerprints.split(",") if value.strip()]
+        return jsonify([{
+            "relation": ["delegate_permission/common.handle_all_urls"],
+            "target": {
+                "namespace": "android_app",
+                "package_name": "com.rootdynamics.trackops",
+                "sha256_cert_fingerprints": fingerprints,
+            },
+        }] if fingerprints else [])
 
     def normalize_database_url(raw_url):
         if not raw_url:

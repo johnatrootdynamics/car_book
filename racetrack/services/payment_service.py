@@ -96,6 +96,8 @@ def create_paypal_order(
     return_url,
     cancel_url,
     request_id,
+    *,
+    include_payee=False,
 ):
     payload = {
         "intent": "CAPTURE",
@@ -121,10 +123,13 @@ def create_paypal_order(
             }
         },
     }
+    headers = _paypal_headers(credentials, request_id=request_id)
+    if include_payee:
+        headers["Prefer"] = "return=representation"
     try:
         response = requests.post(
             f"{_paypal_api_base(credentials['mode'])}/v2/checkout/orders",
-            headers=_paypal_headers(credentials, request_id=request_id),
+            headers=headers,
             json=payload,
             timeout=20,
         )
@@ -143,6 +148,19 @@ def create_paypal_order(
     if not order.get("id") or not approve_url:
         raise PayPalError("PayPal did not return an approval link.")
     return order, approve_url
+
+
+def get_paypal_order(credentials, paypal_order_id):
+    try:
+        response = requests.get(
+            f"{_paypal_api_base(credentials['mode'])}/v2/checkout/orders/{paypal_order_id}",
+            headers=_paypal_headers(credentials),
+            timeout=10,
+        )
+        response.raise_for_status()
+        return response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise PayPalError("Could not retrieve the PayPal order.") from exc
 
 
 def capture_paypal_order(credentials, paypal_order_id, request_id):

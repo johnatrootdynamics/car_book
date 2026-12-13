@@ -54,6 +54,14 @@ npx eas-cli build --platform all
 
 Store signing, Apple/Google developer accounts, privacy disclosures, screenshots, and store listings are deployment credentials/content and are intentionally not committed.
 
+### PayPal App Switch
+
+The app uses the PayPal Mobile SDK with the track’s configured PayPal account for tickets and rentals, and with the enterprise PayPal account for RFID orders. Checkout uses PayPal’s browser flow when App Switch is unavailable. The same Track Ops order is used throughout checkout.
+
+- For iOS, the API serves the association file at `https://www.trackops.tech/.well-known/apple-app-site-association` for both Track Ops bundle IDs.
+- For verified Android App Links, set `ANDROID_APP_LINK_SHA256_FINGERPRINTS` on the server to the SHA-256 fingerprints of the certificates that sign the builds you distribute. For Google Play builds, use the Play App Signing certificate.
+- Test on a physical device with PayPal’s sandbox app and a sandbox buyer account matching the email used for checkout. Verify approval, cancellation, and the browser fallback. Ask your PayPal account team to enable App Switch for each merchant that will use it in production.
+
 ## App Store configuration
 
 Public review links are available at `/privacy`, `/terms`, `/community-guidelines`, and `/support`. Set `SUPPORT_EMAIL` on the server to the monitored support address shown on those pages.

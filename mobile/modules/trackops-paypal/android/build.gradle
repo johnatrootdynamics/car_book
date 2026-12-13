@@ -1,0 +1,12 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+android {
+  namespace 'tech.trackops.paypal'
+}
+
+dependencies {
+  implementation 'com.paypal.android:paypal-payments:3.0.0'
+}

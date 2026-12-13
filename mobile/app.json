@@ -11,6 +11,10 @@
       "supportsTablet": true,
       "bundleIdentifier": "tech.trackops",
       "usesAppleSignIn": true,
+      "associatedDomains": ["applinks:www.trackops.tech"],
+      "infoPlist": {
+        "LSApplicationQueriesSchemes": ["paypal", "paypal-oslo"]
+      },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
           {
@@ -130,6 +134,14 @@
     },
     "android": {
       "package": "com.rootdynamics.trackops",
+      "intentFilters": [
+        {
+          "action": "VIEW",
+          "autoVerify": true,
+          "data": [{"scheme": "https", "host": "www.trackops.tech", "pathPrefix": "/api/v1/mobile/paypal-app/"}],
+          "category": ["BROWSABLE", "DEFAULT"]
+        }
+      ],
       "adaptiveIcon": {
         "backgroundColor": "#111827",
         "foregroundImage": "./assets/brand/track-ops-adaptive-icon.png"

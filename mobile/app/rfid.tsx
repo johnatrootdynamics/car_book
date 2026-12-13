@@ -1,9 +1,9 @@
-import * as WebBrowser from 'expo-web-browser';
 import { useFocusEffect, useLocalSearchParams, router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button, Card, Empty, Field, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
+import { openPaymentCheckout, supportsPayPalAppSwitch, type PaymentCheckout } from '@/lib/payment-checkout';
 import { palette } from '@/lib/theme';
 import type { Car } from '@/lib/types';
 import { useAuth } from '@/providers/AuthProvider';
@@ -31,7 +31,7 @@ type RfidData = {
   payment_methods: { provider: string; label: string }[];
   shipping: Shipping;
 };
-type CheckoutResponse = { order: Order; completed: boolean; checkout_url?: string; return_url?: string };
+type CheckoutResponse = PaymentCheckout & { order: Order; completed: boolean };
 
 export default function RfidScreen() {
   const params = useLocalSearchParams<{ checkout_status?: string; order_id?: string }>();
@@ -85,14 +85,13 @@ export default function RfidScreen() {
     try {
       const result = await api<CheckoutResponse>('/driver/rfid/orders', {
         method: 'POST',
-        body: JSON.stringify({ car_ids: selected, payment_method: provider, shipping }),
+        body: JSON.stringify({ car_ids: selected, payment_method: provider, shipping, paypal_app_switch: supportsPayPalAppSwitch }),
       });
       if (result.completed) {
         setSelected([]); setNotice('Your RFID tag order has been placed.'); await load(); return;
       }
-      if (!result.checkout_url || !result.return_url) throw new Error('The payment provider did not return a checkout link.');
-      const browserResult = await WebBrowser.openAuthSessionAsync(result.checkout_url, result.return_url);
-      if (browserResult.type === 'success') {
+      const outcome = await openPaymentCheckout(result, account?.email);
+      if (outcome === 'success') {
         const status = await api<{ order: Order }>(`/driver/rfid/orders/${result.order.id}`);
         setNotice(status.order.payment_status === 'paid' ? 'Payment confirmed. Your tag order is ready for fulfillment.' : 'Payment is still processing.');
       } else {

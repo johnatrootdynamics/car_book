@@ -981,7 +981,7 @@ def register_private_rental_guest(event, driver, car_id):
     return event
 
 
-def _start_private_rental_payment(booking, success_url, cancel_url):
+def _start_private_rental_payment(booking, success_url, cancel_url, *, include_paypal_payee=False):
     track = booking.slot.track
     provider = booking.payment_method
     credentials = _payment_credentials(track, provider, mode=booking.payment_mode)
@@ -991,6 +991,7 @@ def _start_private_rental_payment(booking, success_url, cancel_url):
         )
         booking.provider_session_id = checkout.id
         booking.provider_checkout_url = checkout.url
+        order = None
     elif provider == "paypal" and all(
         credentials[key] for key in ("public_key", "secret_key", "webhook_secret")
     ):
@@ -998,6 +999,7 @@ def _start_private_rental_payment(booking, success_url, cancel_url):
             credentials, booking.amount_cents, f"Private track rental - {track.name}",
             f"private-rental:{booking.id}", success_url, cancel_url,
             f"private-rental-create-{booking.id}",
+            include_payee=include_paypal_payee,
         )
         booking.provider_session_id = order["id"]
         booking.provider_checkout_url = approval_url
@@ -1005,6 +1007,7 @@ def _start_private_rental_payment(booking, success_url, cancel_url):
         raise ValueError("Online payments are unavailable for this private rental.")
     if not booking.provider_session_id or not booking.provider_checkout_url:
         raise ValueError("The payment provider did not return a checkout session.")
+    return order
 
 
 def _capture_private_rental_paypal(booking, paypal_order_id):

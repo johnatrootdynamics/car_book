@@ -1,0 +1,5 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {"modules": ["TrackOpsPayPalModule"]},
+  "android": {"modules": ["tech.trackops.paypal.TrackOpsPayPalModule"]}
+}

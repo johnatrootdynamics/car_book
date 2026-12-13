@@ -1154,3 +1154,57 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         status = f"{self.checkout}/bookings/{booking['id']}"
         self.assertEqual(self.client.get(status, headers=self.driver_headers).json["booking"]["status"], "confirmed")
         send_email.assert_called_once()
+
+    @patch("racetrack.user_routes._safe_send_email")
+    @patch("racetrack.user_routes.capture_paypal_order")
+    @patch("racetrack.mobile_api.get_paypal_order")
+    @patch("racetrack.user_routes.create_paypal_order")
+    def test_paypal_app_switch_resumes_the_same_order_and_requires_approval(
+        self, create, get_order, capture, send_email
+    ):
+        route = self.paid_slot("paypal")
+        provider_order = {
+            "id": "ORDER-TEST",
+            "purchase_units": [{"payee": {"merchant_id": "TEST-MERCHANT"}}],
+        }
+        browser_url = "https://www.sandbox.paypal.com/checkoutnow"
+        create.return_value = provider_order, browser_url
+        get_order.return_value = provider_order
+        capture.return_value = {"purchase_units": [{"payments": {"captures": [{
+            "id": "CAPTURE-TEST", "status": "COMPLETED",
+            "amount": {"currency_code": "USD", "value": "125.50"},
+        }]}}]}
+        checkout = {
+            "car_id": self.car_ids[0], "price_cents": 12550,
+            "payment_method": "paypal", "paypal_app_switch": True,
+        }
+        started = self.client.post(route, headers=self.driver_headers, json=checkout)
+        self.assertEqual(started.status_code, 201, started.json)
+        self.assertEqual(started.json["checkout_url"], browser_url)
+        self.assertTrue(create.call_args.kwargs["include_payee"])
+        session = started.json["paypal"]
+        self.assertEqual(set(session), {"client_id", "merchant_id", "mode", "order_id", "return_url"})
+        self.assertEqual((session["merchant_id"], session["mode"], session["order_id"]),
+                         ("TEST-MERCHANT", "test", "ORDER-TEST"))
+        callback = urlsplit(session["return_url"])
+        self.assertEqual((callback.scheme, callback.netloc), ("https", "www.trackops.tech"))
+        resumed = self.client.post(route, headers=self.driver_headers, json=checkout)
+        self.assertEqual(resumed.json["paypal"]["order_id"], "ORDER-TEST")
+        create.assert_called_once()
+
+        headers = {"Accept": "application/json"}
+        cancel = callback.path.rsplit("/", 1)[0] + "/cancel"
+        self.assertEqual(self.client.get(cancel, headers=headers).status_code, 200)
+        self.assertEqual(self.client.get(callback.path, headers=headers).status_code, 400)
+        invalid = callback.path.rsplit("/", 2)[0] + "/invalid/return"
+        self.assertEqual(self.client.get(f"{invalid}?token=ORDER-TEST", headers=headers).status_code, 401)
+        self.assertEqual(self.client.get(f"{callback.path}?token=OTHER", headers=headers).status_code, 200)
+        capture.assert_not_called()
+
+        approved = f"{callback.path}?token=ORDER-TEST"
+        result = self.client.get(approved, headers=headers)
+        self.assertEqual(result.json["return_url"].split("?")[0], started.json["return_url"])
+        self.assertEqual(result.headers["Cache-Control"], "no-store")
+        self.assertEqual(self.client.get(approved).status_code, 302)
+        capture.assert_called_once()
+        send_email.assert_called_once()

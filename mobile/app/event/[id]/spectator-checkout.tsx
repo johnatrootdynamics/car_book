@@ -1,4 +1,3 @@
-import * as WebBrowser from 'expo-web-browser';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -7,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { cartPrice, CheckoutCart, CheckoutChoice, CheckoutFooter, CheckoutItem, CheckoutNotice, CheckoutOptions, CheckoutPayment } from '@/components/CheckoutCart';
 import { Button, Card, Empty, Hero, Loading, Screen } from '@/components/ui';
 import { timeLabel } from '@/lib/format';
+import { openPaymentCheckout, supportsPayPalAppSwitch, type PaymentCheckout } from '@/lib/payment-checkout';
 import { palette } from '@/lib/theme';
 import type { TrackEvent } from '@/lib/types';
 import { useAuth } from '@/providers/AuthProvider';
@@ -36,11 +36,9 @@ type Order = {
   payment_status: string;
   failure_reason?: string | null;
 };
-type CheckoutResponse = {
+type CheckoutResponse = PaymentCheckout & {
   order: Order;
   completed: boolean;
-  checkout_url?: string;
-  return_url: string;
 };
 
 export default function SpectatorCheckoutScreen() {
@@ -105,16 +103,15 @@ export default function SpectatorCheckoutScreen() {
     try {
       const result = await api<CheckoutResponse>(`/driver/events/${eventId}/spectator-checkout`, {
         method: 'POST',
-        body: JSON.stringify({ ticket_type_id: ticketTypeId, quantity, payment_method: provider }),
+        body: JSON.stringify({ ticket_type_id: ticketTypeId, quantity, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch }),
       });
       setOrder(result.order);
       if (result.completed) {
         setNotice('Your spectator tickets and QR codes are ready.');
         return;
       }
-      if (!result.checkout_url) throw new Error('The payment provider did not return a checkout link.');
-      const browserResult = await WebBrowser.openAuthSessionAsync(result.checkout_url, result.return_url);
-      if (browserResult.type === 'success') await refreshOrder(result.order.id);
+      const outcome = await openPaymentCheckout(result, account?.email);
+      if (outcome === 'success') await refreshOrder(result.order.id);
       else setNotice('No payment was completed. You can resume checkout when ready.');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to start checkout.');

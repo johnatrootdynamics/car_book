@@ -1,4 +1,3 @@
-import * as WebBrowser from 'expo-web-browser';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
@@ -7,6 +6,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { cartPrice, CheckoutCart, CheckoutFooter, CheckoutItem, CheckoutNotice, CheckoutPayment, CheckoutVehicle } from '@/components/CheckoutCart';
 import { Button, Card, Empty, Hero, Loading, Screen } from '@/components/ui';
 import { timeLabel } from '@/lib/format';
+import { openPaymentCheckout, supportsPayPalAppSwitch, type PaymentCheckout } from '@/lib/payment-checkout';
 import { palette } from '@/lib/theme';
 import type { Car, TrackEvent } from '@/lib/types';
 import { useAuth } from '@/providers/AuthProvider';
@@ -27,11 +27,9 @@ type Order = {
   payment_status: string;
   failure_reason?: string | null;
 };
-type CheckoutResponse = {
+type CheckoutResponse = PaymentCheckout & {
   order: Order;
   completed: boolean;
-  checkout_url?: string;
-  return_url: string;
 };
 
 export default function DriverCheckoutScreen() {
@@ -89,16 +87,15 @@ export default function DriverCheckoutScreen() {
     try {
       const result = await api<CheckoutResponse>(`/driver/events/${eventId}/checkout`, {
         method: 'POST',
-        body: JSON.stringify({ car_id: carId, payment_method: provider }),
+        body: JSON.stringify({ car_id: carId, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch }),
       });
       setOrder(result.order);
       if (result.completed) {
         setNotice('Your driver ticket and QR code are ready.');
         return;
       }
-      if (!result.checkout_url) throw new Error('The payment provider did not return a checkout link.');
-      const browserResult = await WebBrowser.openAuthSessionAsync(result.checkout_url, result.return_url);
-      if (browserResult.type === 'success') {
+      const outcome = await openPaymentCheckout(result, account?.email);
+      if (outcome === 'success') {
         await refreshOrder(result.order.id);
       } else {
         setNotice('No payment was completed. You can resume checkout when ready.');

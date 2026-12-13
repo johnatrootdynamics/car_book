@@ -13,7 +13,7 @@ import requests
 import secrets
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from flask import Blueprint, current_app, g, jsonify, redirect, request, url_for
+from flask import Blueprint, current_app, g, jsonify, make_response, redirect, request, url_for
 from flask_login import login_user
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import func, or_
@@ -96,12 +96,14 @@ from .services.email_service import (
 )
 from .services.order_service import load_order_rows, summarize_orders
 from .services.payment_service import (
+    PayPalError,
     capture_paypal_order,
     create_driver_stripe_checkout_session,
     create_paypal_order,
     create_rfid_stripe_checkout_session,
     create_spectator_order_stripe_checkout_session,
     effective_payment_status,
+    get_paypal_order,
     payment_is_confirmed,
     paypal_capture_details,
 )
@@ -214,6 +216,50 @@ def _checkout_serializer():
     return URLSafeTimedSerializer(
         current_app.config["SECRET_KEY"], salt="trackops-mobile-checkout-v1"
     )
+
+
+def _mobile_paypal_session(kind, order, credentials, checkout_token, paypal_order=None):
+    units = (paypal_order or {}).get("purchase_units") or []
+    payee = (units[0].get("payee") or {}) if units else {}
+    merchant_id = payee.get("merchant_id") or credentials.get("merchant_id")
+    if not merchant_id or not credentials["public_key"] or not order.provider_session_id:
+        return None
+    path = url_for(
+        "mobile_api.paypal_app_callback",
+        kind=kind,
+        order_id=order.id,
+        checkout_token=checkout_token,
+        action="return",
+    )
+    return {
+        "client_id": credentials["public_key"],
+        "merchant_id": merchant_id,
+        "mode": credentials["mode"],
+        "order_id": order.provider_session_id,
+        "return_url": f"https://www.trackops.tech{path}",
+    }
+
+
+@mobile_api_bp.get("/paypal-app/<kind>/<int:order_id>/<checkout_token>/<action>")
+def paypal_app_callback(kind, order_id, checkout_token, action):
+    handlers = {
+        "driver": (driver_event_checkout_return, driver_event_checkout_cancel),
+        "spectator": (driver_spectator_checkout_return, driver_spectator_checkout_cancel),
+        "rental": (driver_rental_payment_return, driver_rental_payment_cancel),
+        "rfid": (driver_rfid_order_return, driver_rfid_order_cancel),
+    }
+    if kind not in handlers or action not in {"return", "cancel"}:
+        return _json_error("Payment return link not found.", 404, "invalid_checkout")
+    # PayPal returns a token only after approval. Let missing-token returns
+    # reopen the checkout without attempting to capture or cancel the order.
+    if action == "return" and not request.args.get("token"):
+        return _json_error("PayPal approval has not been received.", 400, "approval_missing")
+    handler = handlers[kind][action == "cancel"]
+    response = make_response(handler(order_id, checkout_token=checkout_token))
+    if response.status_code == 302 and request.accept_mimetypes.best == "application/json":
+        response = jsonify({"return_url": response.headers["Location"]})
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _social_serializer():
@@ -2647,12 +2693,36 @@ def _driver_rental_return_url(booking):
     return f"trackops://private-rentals/checkout/{booking.slot_id}"
 
 
-def _driver_rental_checkout_response(booking, status=200):
-    return jsonify({
+def _driver_rental_checkout_token(booking):
+    return _checkout_serializer().dumps({
+        "order_type": "private_rental", "booking_id": booking.id,
+        "user_id": booking.user_id, "slot_id": booking.slot_id,
+    })
+
+
+def _driver_rental_checkout_response(booking, status=200, paypal_order=None):
+    payload = {
         "booking": _driver_rental_booking(booking),
         "checkout_url": booking.provider_checkout_url if booking.status == "pending" else None,
         "return_url": _driver_rental_return_url(booking),
-    }), status
+    }
+    body = request.get_json(silent=True) or {}
+    if (
+        payload["checkout_url"] and booking.payment_method == "paypal"
+        and isinstance(body, dict) and body.get("paypal_app_switch") is True
+    ):
+        from .user_routes import _payment_credentials
+
+        credentials = _payment_credentials(booking.slot.track, "paypal", mode=booking.payment_mode)
+        if paypal_order is None and not credentials["merchant_id"]:
+            try:
+                paypal_order = get_paypal_order(credentials, booking.provider_session_id)
+            except PayPalError:
+                current_app.logger.warning("PayPal App Switch metadata unavailable for rental %s", booking.id)
+        payload["paypal"] = _mobile_paypal_session(
+            "rental", booking, credentials, _driver_rental_checkout_token(booking), paypal_order
+        )
+    return jsonify(payload), status
 
 
 @mobile_api_bp.get("/driver/private-rentals/slots/<int:slot_id>")
@@ -2699,6 +2769,7 @@ def driver_rental_checkout_create(slot_id):
     booking = active_bookings_by_slot([slot.id], for_update=True).get(slot.id)
     if booking:
         if booking.user_id == user.id:
+            db.session.commit()
             return _driver_rental_checkout_response(booking)
         return _json_error("Someone else reserved this rental time.", 409, "rental_unavailable")
     if rental_day_is_unavailable(slot):
@@ -2725,19 +2796,21 @@ def driver_rental_checkout_create(slot_id):
             _finalize_private_rental_booking(booking)
             return _driver_rental_checkout_response(booking, 201)
 
-        token = _checkout_serializer().dumps({
-            "order_type": "private_rental", "booking_id": booking.id,
-            "user_id": user.id, "slot_id": slot.id,
-        })
+        token = _driver_rental_checkout_token(booking)
         return_url = _mobile_callback_url(
             "mobile_api.driver_rental_payment_return", booking_id=booking.id, checkout_token=token,
         )
         cancel_url = f"{return_url}&canceled=1"
         if provider == "stripe":
             return_url += "&session_id={CHECKOUT_SESSION_ID}"
-        _start_private_rental_payment(booking, return_url, cancel_url)
+        if provider == "paypal" and body.get("paypal_app_switch") is True:
+            paypal_order = _start_private_rental_payment(
+                booking, return_url, cancel_url, include_paypal_payee=True
+            )
+        else:
+            paypal_order = _start_private_rental_payment(booking, return_url, cancel_url)
         db.session.commit()
-        return _driver_rental_checkout_response(booking, 201)
+        return _driver_rental_checkout_response(booking, 201, paypal_order)
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Mobile private rental checkout failed for slot %s", slot_id)
@@ -2753,12 +2826,16 @@ def driver_rental_checkout_status(booking_id):
     return jsonify({"booking": _driver_rental_booking(booking)})
 
 
+def driver_rental_payment_cancel(booking_id, checkout_token):
+    return driver_rental_payment_return(booking_id, checkout_token=checkout_token, canceled=True)
+
+
 @mobile_api_bp.get("/driver/private-rentals/bookings/<int:booking_id>/payment-return")
-def driver_rental_payment_return(booking_id):
+def driver_rental_payment_return(booking_id, checkout_token=None, canceled=False):
     from .user_routes import _capture_private_rental_paypal, _finalize_private_rental_booking, _payment_credentials
 
     try:
-        token = _checkout_serializer().loads(request.args.get("checkout_token", ""), max_age=MOBILE_CHECKOUT_SECONDS)
+        token = _checkout_serializer().loads(checkout_token or request.args.get("checkout_token", ""), max_age=MOBILE_CHECKOUT_SECONDS)
     except (BadSignature, SignatureExpired):
         return _json_error("This checkout return link is invalid or expired.", 401, "invalid_checkout")
     booking = db.session.get(PrivateRentalBooking, booking_id)
@@ -2768,7 +2845,7 @@ def driver_rental_payment_return(booking_id):
     }:
         return _json_error("This checkout return link is invalid or expired.", 401, "invalid_checkout")
 
-    if request.args.get("canceled") != "1" and booking.payment_status == "pending":
+    if not canceled and request.args.get("canceled") != "1" and booking.payment_status == "pending":
         try:
             if booking.payment_method == "paypal":
                 _capture_private_rental_paypal(booking, request.args.get("token", ""))
@@ -3049,6 +3126,8 @@ def driver_event_checkout_create(event_id):
             }
         ), 201
 
+    paypal_session = None
+    want_paypal_app = body.get("paypal_app_switch") is True
     checkout_token = _mobile_checkout_token(order)
     success_url = url_for(
         "mobile_api.driver_event_checkout_return",
@@ -3101,8 +3180,13 @@ def driver_event_checkout_create(event_id):
                 success_url,
                 cancel_url,
                 f"mobile-driver-create-{order.id}",
+                include_payee=want_paypal_app,
             )
             order.provider_session_id = paypal_order["id"]
+            if want_paypal_app:
+                paypal_session = _mobile_paypal_session(
+                    "driver", order, credentials, checkout_token, paypal_order
+                )
         else:
             db.session.rollback()
             return _json_error(
@@ -3127,6 +3211,7 @@ def driver_event_checkout_create(event_id):
             "order": _driver_order_payload(order),
             "completed": False,
             "checkout_url": checkout_url,
+            "paypal": paypal_session,
             "return_url": _mobile_checkout_app_url(order, "return").split("?", 1)[0],
         }
     ), 201
@@ -3144,22 +3229,22 @@ def driver_order_status(order_id):
 
 
 @mobile_api_bp.get("/driver/orders/<int:order_id>/payment-cancel")
-def driver_event_checkout_cancel(order_id):
-    order = _mobile_checkout_order(order_id, request.args.get("checkout_token"))
+def driver_event_checkout_cancel(order_id, checkout_token=None):
+    order = _mobile_checkout_order(order_id, checkout_token or request.args.get("checkout_token"))
     if not order:
         return _json_error("This checkout return link is invalid or expired.", 401, "invalid_checkout")
     return redirect(_mobile_checkout_app_url(order, "canceled"))
 
 
 @mobile_api_bp.get("/driver/orders/<int:order_id>/payment-return")
-def driver_event_checkout_return(order_id):
+def driver_event_checkout_return(order_id, checkout_token=None):
     from .user_routes import (
         _finalize_driver_ticket_order,
         _payment_credentials,
         _validated_paypal_capture,
     )
 
-    order = _mobile_checkout_order(order_id, request.args.get("checkout_token"))
+    order = _mobile_checkout_order(order_id, checkout_token or request.args.get("checkout_token"))
     if not order:
         return _json_error("This checkout return link is invalid or expired.", 401, "invalid_checkout")
     if effective_payment_status(order) == "paid":
@@ -3412,6 +3497,8 @@ def driver_spectator_checkout_create(event_id):
             }
         ), 201
 
+    paypal_session = None
+    want_paypal_app = body.get("paypal_app_switch") is True
     checkout_token = _mobile_spectator_checkout_token(order)
     success_url = url_for(
         "mobile_api.driver_spectator_checkout_return",
@@ -3464,8 +3551,13 @@ def driver_spectator_checkout_create(event_id):
                 success_url,
                 cancel_url,
                 f"mobile-spectator-create-{order.id}",
+                include_payee=want_paypal_app,
             )
             order.provider_session_id = paypal_order["id"]
+            if want_paypal_app:
+                paypal_session = _mobile_paypal_session(
+                    "spectator", order, credentials, checkout_token, paypal_order
+                )
         else:
             db.session.rollback()
             return _json_error(
@@ -3490,6 +3582,7 @@ def driver_spectator_checkout_create(event_id):
             "order": _spectator_order_payload(order),
             "completed": False,
             "checkout_url": checkout_url,
+            "paypal": paypal_session,
             "return_url": _mobile_spectator_app_url(order, "return").split("?", 1)[0],
         }
     ), 201
@@ -3507,9 +3600,9 @@ def driver_spectator_order_status(order_id):
 
 
 @mobile_api_bp.get("/driver/spectator-orders/<int:order_id>/payment-cancel")
-def driver_spectator_checkout_cancel(order_id):
+def driver_spectator_checkout_cancel(order_id, checkout_token=None):
     order = _mobile_spectator_checkout_order(
-        order_id, request.args.get("checkout_token")
+        order_id, checkout_token or request.args.get("checkout_token")
     )
     if not order:
         return _json_error(
@@ -3521,7 +3614,7 @@ def driver_spectator_checkout_cancel(order_id):
 
 
 @mobile_api_bp.get("/driver/spectator-orders/<int:order_id>/payment-return")
-def driver_spectator_checkout_return(order_id):
+def driver_spectator_checkout_return(order_id, checkout_token=None):
     from .user_routes import (
         _finalize_spectator_order,
         _payment_credentials,
@@ -3529,7 +3622,7 @@ def driver_spectator_checkout_return(order_id):
     )
 
     order = _mobile_spectator_checkout_order(
-        order_id, request.args.get("checkout_token")
+        order_id, checkout_token or request.args.get("checkout_token")
     )
     if not order:
         return _json_error(
@@ -3837,6 +3930,8 @@ def driver_rfid_order_create():
         db.session.commit()
         return jsonify({"order": _rfid_order_payload(order), "completed": True}), 201
 
+    paypal_session = None
+    want_paypal_app = body.get("paypal_app_switch") is True
     checkout_token = _mobile_rfid_checkout_token(order)
     success_url = url_for(
         "mobile_api.driver_rfid_order_return",
@@ -3874,8 +3969,13 @@ def driver_rfid_order_create():
                 success_url,
                 cancel_url,
                 f"mobile-rfid-create-{order.id}",
+                include_payee=want_paypal_app,
             )
             order.provider_session_id = paypal_order["id"]
+            if want_paypal_app:
+                paypal_session = _mobile_paypal_session(
+                    "rfid", order, credentials, checkout_token, paypal_order
+                )
         else:
             raise ValueError("Unsupported payment provider.")
     except Exception:
@@ -3892,6 +3992,7 @@ def driver_rfid_order_create():
             "order": _rfid_order_payload(order),
             "completed": False,
             "checkout_url": checkout_url,
+            "paypal": paypal_session,
             "return_url": _mobile_rfid_app_url(order, "return").split("?", 1)[0],
         }
     ), 201
@@ -3907,11 +4008,14 @@ def driver_rfid_order_status(order_id):
 
 
 @mobile_api_bp.get("/driver/rfid/orders/<int:order_id>/payment-cancel")
-def driver_rfid_order_cancel(order_id):
-    order = _mobile_rfid_checkout_order(order_id, request.args.get("checkout_token"))
+def driver_rfid_order_cancel(order_id, checkout_token=None):
+    order = _mobile_rfid_checkout_order(order_id, checkout_token or request.args.get("checkout_token"))
     if not order:
         return _json_error("This checkout return link is invalid or expired.", 401, "invalid_checkout")
-    if effective_payment_status(order) != "paid":
+    db.session.refresh(order, with_for_update=True)
+    if effective_payment_status(order) == "paid":
+        return redirect(_mobile_rfid_app_url(order, "paid"))
+    if order.payment_status == "pending":
         order.payment_status = "canceled"
         order.fulfillment_status = "cancelled"
         db.session.commit()
@@ -3919,16 +4023,20 @@ def driver_rfid_order_cancel(order_id):
 
 
 @mobile_api_bp.get("/driver/rfid/orders/<int:order_id>/payment-return")
-def driver_rfid_order_return(order_id):
+def driver_rfid_order_return(order_id, checkout_token=None):
     from .user_routes import _enterprise_payment_credentials, _validated_paypal_capture
 
-    order = _mobile_rfid_checkout_order(order_id, request.args.get("checkout_token"))
+    order = _mobile_rfid_checkout_order(order_id, checkout_token or request.args.get("checkout_token"))
     if not order:
         return _json_error("This checkout return link is invalid or expired.", 401, "invalid_checkout")
     if effective_payment_status(order) == "paid":
         return redirect(_mobile_rfid_app_url(order, "paid"))
     try:
         db.session.refresh(order, with_for_update=True)
+        if effective_payment_status(order) == "paid":
+            return redirect(_mobile_rfid_app_url(order, "paid"))
+        if order.payment_status != "pending":
+            return redirect(_mobile_rfid_app_url(order, order.payment_status))
         credentials = _enterprise_payment_credentials(order.payment_method, mode=order.payment_mode)
         if order.payment_method == "stripe":
             session_id = (request.args.get("session_id") or "").strip()
