@@ -328,6 +328,9 @@ def create_app():
                 "ALTER TABLE private_rental_slots ADD COLUMN IF NOT EXISTS automatic TINYINT(1) NOT NULL DEFAULT 0"
             )
             conn.exec_driver_sql(
+                "ALTER TABLE private_rental_slots ADD COLUMN IF NOT EXISTS cleared_at DATETIME NULL"
+            )
+            conn.exec_driver_sql(
                 "ALTER TABLE private_rental_policies ADD COLUMN IF NOT EXISTS extra_sessions JSON NULL"
             )
             conn.exec_driver_sql(

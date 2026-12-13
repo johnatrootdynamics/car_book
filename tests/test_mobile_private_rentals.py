@@ -706,6 +706,67 @@ class MobilePrivateRentalsTest(unittest.TestCase):
             self.assertIsNone(db.session.get(Event, another_empty))
             self.assertTrue(all(db.session.get(Event, item) is not None for item in (late, paid, private, unrelated)))
 
+    def test_clear_events_includes_rental_openings_and_keeps_cleared_sessions_off_calendar(self):
+        today = self.today + timedelta(days=90)
+        day = today + timedelta(days=1)
+        offset = (day - self.today).days
+        with self.app.app_context():
+            db.session.add(PrivateRentalPolicy(track_id=self.track_id, enabled=True, booking_days=3,
+                                               start_time=time(9), end_time=time(12), price_cents=25000, driver_limit=10))
+            manual_id = self.slot("Manual practice", offset, hour=13).id
+            existing_hold = self.slot("In checkout", offset, hour=16)
+            held_id = existing_hold.id
+            self.book(existing_hold, self.driver_ids[1])
+            later_hold_id = self.slot("New checkout", offset, hour=18).id
+            db.session.commit()
+
+        origin = "https://localhost"
+        calendar = f"/employee/events?month={day:%Y-%m}"
+        route = f"/employee/events/calendar-actions?month={day:%Y-%m}"
+        with self.client.session_transaction(base_url=origin) as session:
+            session.update(self.staff_web_session)
+        with patch("racetrack.services.rental_calendar_service.rental_today", return_value=today):
+            page = self.client.get(calendar, base_url=origin)
+            self.assertIn(b"Manual practice", page.data)
+            csrf_token = PageMarkup(page.get_data(as_text=True)).csrf_token
+            headers = {"Referer": origin + calendar}
+            preview = self.client.post(route, base_url=origin, headers=headers, data={
+                "csrf_token": csrf_token, "dates": day.isoformat(), "action": "remove",
+            })
+            self.assertIn(b"Manual practice", preview.data)
+            self.assertIn(b"Private track rental", preview.data)
+            self.assertIn(b"Has a booking or checkout", preview.data)
+            review = re.search(r'name="review" value="([^\"]+)"', preview.get_data(as_text=True)).group(1)
+            with self.app.app_context():
+                auto_id = PrivateRentalSlot.query.filter_by(track_id=self.track_id, slot_date=day, automatic=True).one().id
+                self.book(db.session.get(PrivateRentalSlot, later_hold_id), self.driver_ids[0])
+                db.session.commit()
+            cleared = self.client.post(route, base_url=origin, headers=headers, data={
+                "csrf_token": csrf_token, "review": review,
+                "target": [f"rental-{item}" for item in (auto_id, manual_id, held_id, later_hold_id)],
+            }, follow_redirects=True)
+            self.assertIn(b"Cleared 2 private rental openings.", cleared.data)
+            self.assertIn(b"1 changed after review and were skipped.", cleared.data)
+            self.assertNotIn(b"Manual practice", cleared.data)
+            with self.app.app_context():
+                refresh_rental_calendar(self.track_id)
+                self.assertFalse(db.session.get(PrivateRentalSlot, auto_id).is_active)
+                self.assertFalse(db.session.get(PrivateRentalSlot, manual_id).is_active)
+                self.assertTrue(db.session.get(PrivateRentalSlot, held_id).is_active)
+                self.assertTrue(db.session.get(PrivateRentalSlot, later_hold_id).is_active)
+                self.assertIsNone(db.session.get(PrivateRentalDateOverride, (self.track_id, day)))
+                self.assertTrue(PrivateRentalSlot.query.filter_by(track_id=self.track_id, slot_date=today, is_active=True).count())
+            added = self.client.post(self.staff_route + "/schedule", headers=self.staff_headers, json={
+                "mode": "dates", "dates": [day.isoformat()], "sessions": [
+                    {"start_time": "09:00", "end_time": "12:00", "price": "150.00", "driver_limit": 8},
+                ],
+            })
+            self.assertEqual(added.status_code, 200, added.json)
+            self.assertEqual(added.json["result"]["added"], 1)
+            with self.app.app_context():
+                slot = db.session.get(PrivateRentalSlot, auto_id)
+                self.assertEqual((slot.is_active, slot.automatic, slot.price_cents), (True, False, 15000))
+
     def test_calendar_selection_prefills_wizard_and_reopens_only_selected_dates(self):
         first = (self.today + timedelta(days=91)).replace(day=10)
         second = first + timedelta(days=1)

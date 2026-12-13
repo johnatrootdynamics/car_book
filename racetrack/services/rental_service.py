@@ -240,16 +240,23 @@ def stage_rental_availability(
         )
         for day in created_dates
     ])
-    reusable_dates = [day for day in reopen_automatic_on if conflicts.get(day, (None,))[0] == "duplicate_slot"]
+    reusable_dates = [day for day, (code, _message) in conflicts.items() if code == "duplicate_slot"]
     if reusable_dates:
         reusable = PrivateRentalSlot.query.filter(
             PrivateRentalSlot.track_id == track_id, PrivateRentalSlot.slot_date.in_(reusable_dates),
             PrivateRentalSlot.start_time == start_time, PrivateRentalSlot.end_time == end_time,
-            PrivateRentalSlot.automatic.is_(True), PrivateRentalSlot.is_active.is_(False),
+            PrivateRentalSlot.is_active.is_(False),
+            or_(PrivateRentalSlot.cleared_at.is_not(None),
+                and_(PrivateRentalSlot.automatic.is_(True), PrivateRentalSlot.slot_date.in_(reopen_automatic_on))),
         ).with_for_update().all()
         bookings = active_bookings_by_slot([slot.id for slot in reusable], for_update=True)
+        blocked = {day for (day,) in db.session.query(PrivateRentalDateOverride.date).filter(
+            PrivateRentalDateOverride.track_id == track_id, PrivateRentalDateOverride.date.in_(reusable_dates),
+            PrivateRentalDateOverride.blocked.is_(True),
+        ).with_for_update(read=True).all()}.difference(reopen_automatic_on)
         for slot in reusable:
-            if slot.id in bookings or slot_conflicts_with_event(track_id, slot.slot_date, start_time, end_time):
+            if (slot.id in bookings or slot.slot_date in blocked
+                or slot_conflicts_with_event(track_id, slot.slot_date, start_time, end_time)):
                 continue
             slot.automatic = False
             slot.is_active = True

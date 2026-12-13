@@ -71,7 +71,9 @@ from .services.email_service import (
 from .services.storage_service import upload_public_image
 from .services.storage_service import build_presigned_read_url
 from .services.capacity_service import driver_order_fits_capacity, ticket_availability
-from .services.event_removal_service import remove_reviewed_events, review_event_removal
+from .services.event_removal_service import (
+    clear_reviewed_calendar, remove_reviewed_events, review_event_removal, review_rental_removal,
+)
 from .services.order_service import filter_order_rows, format_money, load_order_rows, summarize_orders
 from .services.payment_service import effective_payment_status, payment_is_confirmed
 from .services.rental_calendar_service import (
@@ -856,20 +858,28 @@ def events_calendar_actions():
             return redirect(back)
         selected = set(request.form.getlist("target"))
         targets = {int(key): value for key, value in payload["targets"].items() if key in selected}
-        if not targets:
+        rentals = {int(key): value for key, value in payload.get("rentals", {}).items() if f"rental-{key}" in selected}
+        total = len(targets) + len(rentals)
+        if not total:
             flash("No items were selected for the action.", "info")
             return redirect(back)
         try:
-            changed = remove_reviewed_events(track_id, targets)
+            event_count, rental_count = clear_reviewed_calendar(track_id, targets, rentals)
         except (IntegrityError, OperationalError) as error:
             db.session.rollback()
             if isinstance(error, OperationalError) and (not error.orig.args or error.orig.args[0] not in (1205, 1213)):
                 raise
             flash("The calendar changed before the action could finish. Review your selection again.", "error")
         else:
-            message = f"Cleared {changed} {'event' if changed == 1 else 'events'}."
-            if changed < len(targets):
-                message += f" {len(targets) - changed} changed after review and were skipped."
+            cleared = []
+            if event_count:
+                cleared.append(f"{event_count} {'event' if event_count == 1 else 'events'}")
+            if rental_count:
+                cleared.append(f"{rental_count} private rental {'opening' if rental_count == 1 else 'openings'}")
+            changed = event_count + rental_count
+            message = f"Cleared {' and '.join(cleared)}." if cleared else "No selected items were cleared."
+            if changed < total:
+                message += f" {total - changed} changed after review and were skipped."
             flash(message, "success" if changed else "info")
         return redirect(back)
 
@@ -901,10 +911,20 @@ def events_calendar_actions():
                                     dates=",".join(upcoming)))
     elif action == "remove":
         events = review_event_removal(track_id, dates=dates)
+        event_ids = {event.id for event, _reason in events}
+        rentals = [(slot, reason) for slot, reason, event_id in review_rental_removal(track_id, dates=dates)
+                   if event_id not in event_ids]
         rows = [(event.event_date, event.event_name, reason, event.id) for event, reason in events]
+        for slot, reason in rentals:
+            start = slot.start_time.strftime("%-I:%M %p")
+            end = slot.end_time.strftime("%-I:%M %p")
+            rows.append((slot.slot_date, f"{slot.name} · {start}–{end}", reason, f"rental-{slot.id}"))
+        rows.sort(key=lambda row: row[0])
         targets = {str(event.id): event.event_date.isoformat() for event, reason in events if not reason}
-        token = serializer.dumps({"track": track_id, "account": current_user.get_id(), "action": action, "targets": targets})
-        return render_template("employee/event_calendar_review.html", rows=rows, count=len(targets),
+        rental_targets = {str(slot.id): slot.slot_date.isoformat() for slot, reason in rentals if not reason}
+        token = serializer.dumps({"track": track_id, "account": current_user.get_id(), "action": action,
+                                  "targets": targets, "rentals": rental_targets})
+        return render_template("employee/event_calendar_review.html", rows=rows, count=len(targets) + len(rental_targets),
                                token=token, month=month, dates=",".join(day.isoformat() for day in dates))
     return redirect(back)
 

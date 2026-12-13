@@ -5,7 +5,7 @@
   <header class="events-page-header">
     <div>
       <h2>Clear Events</h2>
-      <p class="muted-line">Choose which public events to delete. Events with tickets, registrations, or activity are kept.</p>
+      <p class="muted-line">Choose which events and private rental openings to clear. Bookings, active checkouts, and events with tickets or activity are kept.</p>
     </div>
     <a class="btn btn-secondary" href="{{ url_for('employee.events_index', month=month, selected=dates) }}">Back to selection</a>
   </header>
@@ -29,10 +29,10 @@
         {% endfor %}
       </ul>
     {% else %}
-      <p>There are no events on the selected dates.</p>
+      <p>There are no events or private rental openings on the selected dates.</p>
     {% endif %}
     {% if count %}
-      <button type="submit" class="btn danger-btn">Delete selected events</button>
+      <button type="submit" class="btn danger-btn">Clear selected items</button>
     {% endif %}
   </form>
 </div>

@@ -194,7 +194,7 @@ def _refresh_locked(policy, today):
     keep = set()
     for (day, start, stop), terms in open_sessions.items():
         slot = exact.get((day, start, stop))
-        if slot and not slot.automatic:
+        if slot and (not slot.automatic or slot.cleared_at is not None):
             continue
         if not slot:
             slot = PrivateRentalSlot(
@@ -369,6 +369,8 @@ def reopen_rental_dates(track_id, dates):
 
 
 def rental_day_is_unavailable(slot, booking=None):
+    if slot.cleared_at is not None and not slot.is_active:
+        return True
     override = _day_override(slot.track_id, slot.slot_date)
     if override and override.blocked:
         return True

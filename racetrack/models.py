@@ -473,6 +473,7 @@ class PrivateRentalSlot(db.Model):
     driver_limit = db.Column(db.Integer, nullable=False, default=1)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
     automatic = db.Column(db.Boolean, nullable=False, default=False)
+    cleared_at = db.Column(db.DateTime, nullable=True)
     created_by_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id"), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(
