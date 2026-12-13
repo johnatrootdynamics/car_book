@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block page_styles %}{% if calendar_bulk_select %}<link rel="stylesheet" href="{{ url_for('static', filename='event-calendar-selection.css') }}">{% endif %}{% endblock %}
 {% block content %}
 <div class="events-page">
 <header class="events-page-header">
@@ -81,3 +82,4 @@
 </section>
 </div>
 {% endblock %}
+{% block scripts %}{% if calendar_bulk_select %}<script src="{{ url_for('static', filename='event-calendar-selection.js') }}" defer></script>{% endif %}{% endblock %}

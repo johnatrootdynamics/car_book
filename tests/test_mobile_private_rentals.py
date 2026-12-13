@@ -2,6 +2,7 @@
 
 from datetime import datetime, time, timedelta
 import json
+import re
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -650,6 +651,97 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         single = publish(dates=[(end + timedelta(days=1)).isoformat()], sessions=sessions[:1])
         self.assertEqual(single.status_code, 302)
         self.assertIn((end + timedelta(days=1)).isoformat(), single.location)
+
+    def test_calendar_bulk_removal_requires_review_and_keeps_protected_events(self):
+        first = self.today + timedelta(days=91)
+        second = first + timedelta(days=1)
+        with self.app.app_context():
+            other = Track(name="Other track", city="Bristol", state="TN")
+            db.session.add(other)
+            db.session.flush()
+            events = [
+                Event(track_id=self.track_id, event_date=first, event_name="Empty event"),
+                Event(track_id=self.track_id, event_date=second, event_name="Another empty event"),
+                Event(track_id=self.track_id, event_date=first, event_name="Late registration"),
+                Event(track_id=self.track_id, event_date=second, event_name="Paid signup"),
+                Event(track_id=self.track_id, event_date=second, event_name="Private event", event_type="private"),
+                Event(track_id=other.id, event_date=second, event_name="Unrelated track event"),
+            ]
+            db.session.add_all(events)
+            db.session.flush()
+            empty, another_empty, late, paid, private, unrelated = [event.id for event in events]
+            db.session.add(DriverTicketOrder(event_id=paid, user_id=self.driver_ids[0], car_id=self.car_ids[0],
+                                             payment_status="paid"))
+            db.session.commit()
+
+        origin = "https://localhost"
+        calendar = f"/employee/events?month={first:%Y-%m}"
+        route = f"/employee/events/calendar-actions?month={first:%Y-%m}"
+        with self.client.session_transaction(base_url=origin) as session:
+            session.update(self.staff_web_session)
+        page = self.client.get(calendar, base_url=origin)
+        csrf_token = PageMarkup(page.get_data(as_text=True)).csrf_token
+        headers = {"Referer": origin + calendar}
+        preview = self.client.post(route, base_url=origin, headers=headers, data={
+            "csrf_token": csrf_token, "dates": f"{first},{second}", "action": "remove",
+        })
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn(b"Has tickets or orders", preview.data)
+        self.assertIn(b"Private rental event", preview.data)
+        self.assertNotIn(b"Unrelated track event", preview.data)
+        review = re.search(r'name="review" value="([^"]+)"', preview.get_data(as_text=True)).group(1)
+        with self.app.app_context():
+            self.assertIsNotNone(db.session.get(Event, empty))
+            db.session.add(EventRegistration(event_id=late, user_id=self.driver_ids[0], car_id=self.car_ids[0],
+                                             checkin_code="late-registration"))
+            db.session.commit()
+        confirmation = self.client.post(route, base_url=origin, headers=headers, data={
+            "csrf_token": csrf_token, "review": review, "target": [empty, another_empty, late, paid, private, unrelated],
+        })
+        self.assertEqual(confirmation.status_code, 302)
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(Event, empty))
+            self.assertIsNone(db.session.get(Event, another_empty))
+            self.assertTrue(all(db.session.get(Event, item) is not None for item in (late, paid, private, unrelated)))
+
+    def test_calendar_selection_prefills_wizard_and_closes_manual_openings_reversibly(self):
+        first = self.today + timedelta(days=91)
+        second = first + timedelta(days=1)
+        with self.app.app_context():
+            self.slot("Manual opening", 91)
+            self.slot("Second manual opening", 91, hour=13)
+            self.book(self.slot("Held opening", 92), self.driver_ids[1])
+            db.session.commit()
+
+        origin = "https://localhost"
+        calendar = f"/employee/events?month={first:%Y-%m}"
+        route = f"/employee/events/calendar-actions?month={first:%Y-%m}"
+        with self.client.session_transaction(base_url=origin) as session:
+            session.update(self.staff_web_session)
+        page = self.client.get(calendar, base_url=origin)
+        csrf_token = PageMarkup(page.get_data(as_text=True)).csrf_token
+        headers = {"Referer": origin + calendar}
+        selected = {"csrf_token": csrf_token, "dates": f"{first},{second}"}
+        wizard = self.client.post(route, base_url=origin, headers=headers, data={**selected, "action": "open"},
+                                  follow_redirects=True)
+        self.assertIn(f'data-picked-dates=\'["{first}", "{second}"]\''.encode(), wizard.data)
+        preview = self.client.post(route, base_url=origin, headers=headers, data={**selected, "action": "close"})
+        self.assertIn(b"2 openings", preview.data)
+        self.assertIn(b"Has a booking or active checkout", preview.data)
+        review = re.search(r'name="review" value="([^"]+)"', preview.get_data(as_text=True)).group(1)
+        self.client.post(route, base_url=origin, headers=headers, data={
+            "csrf_token": csrf_token, "review": review, "target": [first.isoformat(), second.isoformat()],
+        })
+        listings = f"{self.route}/private-rentals"
+        driver = self.client.get(listings, headers=self.driver_headers)
+        self.assertFalse(any(row["date"] == first.isoformat() for row in driver.json["rentals"]))
+        hold = self.client.get(listings, headers=self.other_headers)
+        self.assertTrue(any(row["date"] == second.isoformat() and row["status"] == "held" for row in hold.json["rentals"]))
+        reopened = self.client.put(self.staff_route + "/override", headers=self.staff_headers,
+                                   json={"action": "reset", "date": first.isoformat()})
+        self.assertEqual(reopened.status_code, 200, reopened.json)
+        driver = self.client.get(listings, headers=self.driver_headers)
+        self.assertEqual(sum(row["date"] == first.isoformat() for row in driver.json["rentals"]), 2)
 
     @patch("racetrack.user_routes._safe_send_email")
     def test_rolling_schedule_keeps_the_second_session_bookable(self, send_email):

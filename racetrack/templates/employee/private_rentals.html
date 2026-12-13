@@ -111,7 +111,7 @@
             <a class="btn btn-secondary" href="{{ calendar_url }}">Cancel</a>
           </div>
         </form>
-      {% elif rule_allowed and selected_rule and selected_rule.blocked %}
+      {% elif future and selected_day <= last_selectable_day and selected_rule and selected_rule.blocked %}
         {{ date_action('reset', 'Reopen date') }}
       {% elif future and (not selected_event or selected_event.event_type == 'private') %}
         <div class="rental-rule-actions rental-day-actions">

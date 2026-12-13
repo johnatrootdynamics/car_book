@@ -7,7 +7,7 @@ from flask import current_app, url_for
 from itsdangerous import BadData, URLSafeSerializer
 from sqlalchemy import and_, or_
 
-from ..models import Event, PrivateRentalBooking, PrivateRentalSlot, Track, db
+from ..models import Event, PrivateRentalBooking, PrivateRentalDateOverride, PrivateRentalSlot, Track, db
 
 
 BOOKING_HOLD_MINUTES = 35
@@ -191,6 +191,15 @@ def rental_availability_conflicts(track_id, slot_dates, start_time, end_time):
             conflicts.setdefault(slot_date, ("duplicate_slot", "That exact rental slot already exists."))
 
     remaining = set(slot_dates) - conflicts.keys()
+    if remaining:
+        blocked = db.session.query(PrivateRentalDateOverride.date).filter(
+            PrivateRentalDateOverride.track_id == track_id,
+            PrivateRentalDateOverride.date.in_(remaining),
+            PrivateRentalDateOverride.blocked.is_(True),
+        ).with_for_update(read=True).all()
+        for (day,) in blocked:
+            conflicts[day] = ("date_blocked", "This date is closed to private rentals.")
+            remaining.remove(day)
     if remaining:
         events = (
             Event.query.with_entities(Event.event_date, Event.event_name)

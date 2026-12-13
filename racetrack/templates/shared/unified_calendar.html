@@ -1,4 +1,5 @@
-<section class="card rental-calendar-card unified-events-calendar">
+{% set bulk_select = calendar_bulk_select|default(false) %}
+<section class="card rental-calendar-card unified-events-calendar" {% if bulk_select %}data-event-calendar{% endif %}>
   <div class="rental-calendar-toolbar">
     <div><span><i class="bi bi-calendar3" aria-hidden="true"></i> Event calendar</span><h3>{{ calendar.label }}</h3></div>
     <nav aria-label="Event calendar months">
@@ -6,7 +7,9 @@
       <a href="{{ url_for(calendar_endpoint) }}">Today</a>
       <a href="{{ url_for(calendar_endpoint, month=calendar.next_value, q=q|default('')) }}" aria-label="Next month"><i class="bi bi-chevron-right"></i></a>
     </nav>
+    {% if bulk_select %}<button class="btn btn-secondary btn-sm" type="button" aria-pressed="false" data-calendar-select hidden>Select dates</button>{% endif %}
   </div>
+  {% if bulk_select %}{% include 'employee/_event_calendar_actions.html' %}{% endif %}
   <div class="rental-calendar-legend" aria-label="Calendar legend">
     <span><i class="calendar-public"></i> Public event</span>
     <span><i class="is-available"></i> Private rental available</span>
@@ -18,8 +21,9 @@
       {% for weekday in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] %}<div class="rental-weekday" role="columnheader">{{ weekday }}</div>{% endfor %}
       {% for week in calendar.weeks %}{% for day in week %}
         {% set day_items = calendar_items_by_date.get(day, []) %}
-        <div class="rental-calendar-day {% if day.month != calendar.first.month %}outside-month{% endif %} {% if day == today %}is-today{% endif %} {% if day_items %}has-items{% endif %}" role="gridcell">
+        <div class="rental-calendar-day {% if day.month != calendar.first.month %}outside-month{% endif %} {% if day == today %}is-today{% endif %} {% if day_items %}has-items{% endif %}" role="gridcell" {% if bulk_select %}data-calendar-date="{{ day.isoformat() }}"{% endif %}>
           <time datetime="{{ day }}">{% if day == today %}<span class="sr-only">Today, </span>{% endif %}{{ day.day }}</time>
+          {% if bulk_select %}<button type="button" class="calendar-day-select" aria-label="{{ day.strftime('%A, %B %-d, %Y') }}" aria-pressed="false" data-calendar-day-button hidden>{{ day.day }}</button>{% endif %}
           <div class="rental-day-slots">
             {% for item in day_items %}
               {% if item.kind == 'event' %}{% set event = item.event %}
@@ -28,12 +32,15 @@
                 </a>
               {% else %}{% set slot = item.slot %}{% set booking = item.booking %}
                 {% if calendar_audience == 'employee' %}
-                  <a class="unified-calendar-item {{ 'is-held' if booking else 'is-available' }}" href="{{ url_for('employee.private_rentals', month=slot.slot_date.strftime('%Y-%m')) }}"><strong>{{ slot.start_time.strftime('%-I:%M %p') }}</strong><small>{{ 'Held' if booking else slot.name }}</small></a>
+                  <a class="unified-calendar-item {{ 'is-held' if booking else 'is-available' }}" href="{{ url_for('employee.private_rentals', month=slot.slot_date.strftime('%Y-%m'), day=slot.slot_date.isoformat(), _anchor='rental-day') }}"><strong>{{ slot.start_time.strftime('%-I:%M %p') }}</strong><small>{{ 'Held' if booking else slot.name }}</small></a>
                 {% else %}
                   <a class="unified-calendar-item {{ 'is-held' if booking else 'is-available' }}" href="{{ url_for('user.private_rental_calendar', track_id=slot.track_id, month=slot.slot_date.strftime('%Y-%m'), slot=slot.id) }}"><strong>{{ slot.start_time.strftime('%-I:%M %p') }}</strong><small>{{ slot.track.name }} · {{ 'Held' if booking else 'Private rental' }}</small></a>
                 {% endif %}
               {% endif %}
             {% endfor %}
+            {% if bulk_select and not day_items and day.isoformat() in calendar_closed_dates %}
+              <a class="unified-calendar-item is-closed" href="{{ url_for('employee.private_rentals', month=day.strftime('%Y-%m'), day=day.isoformat(), _anchor='rental-day') }}"><small>Private rentals closed</small></a>
+            {% endif %}
           </div>
         </div>
       {% endfor %}{% endfor %}

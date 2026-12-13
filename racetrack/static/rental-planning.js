@@ -110,7 +110,8 @@ if (wizard) {
   }
 
   if (draft?.mode === 'dates' || draft?.mode === 'rolling') modeFields.value = draft.mode
-  dates = Array.isArray(draft?.dates) ? [...new Set(draft.dates.filter(date => typeof date === 'string'
+  const initialDates = draft?.dates ?? JSON.parse(wizard.dataset.pickedDates)
+  dates = Array.isArray(initialDates) ? [...new Set(initialDates.filter(date => typeof date === 'string'
     && /^\d{4}-\d{2}-\d{2}$/.test(date) && date >= wizard.dataset.today && date <= wizard.dataset.lastDay
     && !Number.isNaN(Date.parse(date))))].sort() : []
   if (dates.length) {

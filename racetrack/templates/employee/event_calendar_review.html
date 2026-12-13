@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='event-calendar-selection.css') }}">{% endblock %}
+{% block content %}
+<div class="events-page calendar-review">
+  <header class="events-page-header">
+    <div>
+      <h2>{{ 'Review event removal' if action == 'remove' else 'Review private day closures' }}</h2>
+      <p class="muted-line">{% if action == 'remove' %}Deleting an event is permanent. Events with tickets, registrations, or activity are kept.{% else %}Closing a date hides its private openings. Dates with a booking or active checkout are kept.{% endif %}</p>
+    </div>
+    <a class="btn btn-secondary" href="{{ url_for('employee.events_index', month=month, selected=dates) }}">Back to selection</a>
+  </header>
+  <form class="card calendar-review-card" method="post" action="{{ url_for('employee.events_calendar_actions', month=month) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="review" value="{{ token }}">
+    {% if rows %}
+      <ul class="calendar-review-list">
+        {% for day, name, reason, target in rows %}
+          <li>
+            {% if reason %}
+              <div><strong>{{ name }}</strong><time datetime="{{ day }}">{{ day.strftime('%b %-d, %Y') }}</time></div>
+              <small>{{ reason }}</small>
+            {% else %}
+              <label>
+                <input type="checkbox" name="target" value="{{ target }}" checked>
+                <span><strong>{{ name }}</strong><time datetime="{{ day }}">{{ day.strftime('%b %-d, %Y') }}</time></span>
+              </label>
+            {% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p>{{ 'There are no events on the selected dates.' if action == 'remove' else 'There are no private openings to close on the selected dates.' }}</p>
+    {% endif %}
+    {% if count %}
+      <button type="submit" class="btn {{ 'danger-btn' if action == 'remove' else '' }}">{{ 'Delete selected events' if action == 'remove' else 'Close selected dates' }}</button>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

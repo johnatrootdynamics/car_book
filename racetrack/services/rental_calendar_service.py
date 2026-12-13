@@ -240,7 +240,7 @@ def save_rental_schedule(track_id, values, *, created_by_employee_id):
     blocked_days = {day for (day,) in db.session.query(PrivateRentalDateOverride.date).filter(
         PrivateRentalDateOverride.track_id == track_id, PrivateRentalDateOverride.date.in_(dates),
         PrivateRentalDateOverride.blocked.is_(True),
-    ).with_for_update(read=True).all()} if policy and policy.enabled else set()
+    ).with_for_update(read=True).all()}
     eligible = [day for day in dates if day not in public_days and day not in blocked_days]
     added = 0
     skipped = []
@@ -267,7 +267,8 @@ def save_rental_override(track_id, day, action, values):
     terms = _terms(values) if action == "custom" else {}
     lock_rental_track(track_id)
     policy = _policy(track_id)
-    if not policy or not policy.enabled:
+    override = _day_override(track_id, day)
+    if action == "custom" and not (policy and policy.enabled):
         raise RentalInviteError("Turn on automatic availability first.", "automatic_disabled", 409)
     slots = _day_slots(track_id, day)
     if active_bookings_by_slot([slot.id for slot in slots], for_update=True):
@@ -278,7 +279,6 @@ def save_rental_override(track_id, day, action, values):
         for slot in slots
     ):
         raise RentalInviteError("These hours overlap a manually added opening. Choose another time.", "rental_conflict", 409)
-    override = _day_override(track_id, day)
     if action == "reset":
         if override:
             db.session.delete(override)
@@ -289,17 +289,63 @@ def save_rental_override(track_id, day, action, values):
         override.blocked = action == "block"
         for key, value in terms.items():
             setattr(override, key, value)
-    _refresh_locked(policy, rental_today())
+    if policy and policy.enabled:
+        _refresh_locked(policy, rental_today())
     db.session.commit()
 
 
+def review_rental_closure(track_id, dates, *, for_update=False):
+    query = PrivateRentalSlot.query.filter(
+        PrivateRentalSlot.track_id == track_id, PrivateRentalSlot.slot_date.in_(dates),
+    ).order_by(PrivateRentalSlot.slot_date, PrivateRentalSlot.id)
+    if for_update:
+        query = query.populate_existing().with_for_update()
+    slots = query.all()
+    bookings = active_bookings_by_slot([slot.id for slot in slots], for_update=for_update)
+    blocked = {day for (day,) in db.session.query(PrivateRentalDateOverride.date).filter(
+        PrivateRentalDateOverride.track_id == track_id, PrivateRentalDateOverride.date.in_(dates),
+        PrivateRentalDateOverride.blocked.is_(True),
+    ).all()}
+    counts = {}
+    reserved = set()
+    for slot in slots:
+        if slot.id in bookings:
+            reserved.add(slot.slot_date)
+        elif slot.is_active:
+            counts[slot.slot_date] = counts.get(slot.slot_date, 0) + 1
+    return [
+        (day, counts.get(day, 0), "Has a booking or active checkout" if day in reserved else None)
+        for day in sorted(counts.keys() | reserved) if day not in blocked
+    ]
+
+
+def close_reviewed_rental_dates(track_id, dates):
+    lock_rental_track(track_id)
+    today = rental_today()
+    closed = 0
+    for day, _count, reason in review_rental_closure(track_id, dates, for_update=True):
+        if day < today or reason:
+            continue
+        override = _day_override(track_id, day)
+        if not override:
+            override = PrivateRentalDateOverride(track_id=track_id, date=day)
+            db.session.add(override)
+        override.blocked = True
+        closed += 1
+    policy = _policy(track_id)
+    if policy and policy.enabled:
+        _refresh_locked(policy, today)
+    db.session.commit()
+    return closed
+
+
 def rental_day_is_unavailable(slot, booking=None):
-    policy = _policy(slot.track_id)
-    if not slot.automatic and not (policy and policy.enabled):
-        return False
     override = _day_override(slot.track_id, slot.slot_date)
     if override and override.blocked:
         return True
+    policy = _policy(slot.track_id)
+    if not slot.automatic and not (policy and policy.enabled):
+        return False
     events = Event.query.filter_by(track_id=slot.track_id, event_date=slot.slot_date)
     if booking and booking.event_id:
         events = events.filter(Event.id != booking.event_id)
@@ -327,11 +373,9 @@ def customer_rental_slots(slots, bookings):
         PrivateRentalPolicy.track_id.in_(track_ids), PrivateRentalPolicy.enabled.is_(True),
     ).all()}
     automatic_tracks.update(slot.track_id for slot in slots if slot.automatic)
-    if not automatic_tracks:
-        return slots
-    days = {slot.slot_date for slot in slots if slot.track_id in automatic_tracks}
+    days = {slot.slot_date for slot in slots}
     closed = set(db.session.query(PrivateRentalDateOverride.track_id, PrivateRentalDateOverride.date).filter(
-        PrivateRentalDateOverride.track_id.in_(automatic_tracks), PrivateRentalDateOverride.date.in_(days),
+        PrivateRentalDateOverride.track_id.in_(track_ids), PrivateRentalDateOverride.date.in_(days),
         PrivateRentalDateOverride.blocked.is_(True),
     ).all())
     events_by_day = {}
@@ -344,9 +388,13 @@ def customer_rental_slots(slots, bookings):
     visible = []
     for slot in slots:
         key = (slot.track_id, slot.slot_date)
-        if slot.id in bookings or slot.track_id not in automatic_tracks:
+        if slot.id in bookings:
             visible.append(slot)
-        elif (key not in closed and not any(_event_blocks_session(event, slot.start_time, slot.end_time)
+        elif key in closed:
+            continue
+        elif slot.track_id not in automatic_tracks:
+            visible.append(slot)
+        elif (not any(_event_blocks_session(event, slot.start_time, slot.end_time)
                                              for event in events_by_day.get(key, ()))
               and not any(held.start_time < slot.end_time and held.end_time > slot.start_time
                           for held in held_by_day.get(key, ()))):

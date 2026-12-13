@@ -1,0 +1,25 @@
+<form class="calendar-selection-controls" method="post" action="{{ url_for('employee.events_calendar_actions', month=calendar.month_value) }}" data-calendar-actions hidden>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="dates">
+  <div class="calendar-selection-top">
+    <div>
+      <strong data-calendar-count aria-live="polite">0 dates selected</strong>
+      <p>Click or drag across dates. You can also enter a range.</p>
+    </div>
+    <button type="button" class="btn btn-secondary btn-sm" data-calendar-clear disabled>Clear</button>
+  </div>
+  <details class="calendar-range">
+    <summary>Enter a date range</summary>
+    <div>
+      <label>From <input type="date" data-calendar-from></label>
+      <label>Through <input type="date" data-calendar-through></label>
+      <button type="button" class="btn btn-secondary btn-sm" data-calendar-range>Add range</button>
+    </div>
+  </details>
+  <p role="alert" data-calendar-error hidden></p>
+  <div class="calendar-selection-buttons">
+    <button type="submit" name="action" value="open" class="btn btn-sm" disabled>Set private availability</button>
+    <button type="submit" name="action" value="close" class="btn btn-secondary btn-sm" disabled>Close private openings</button>
+    <button type="submit" name="action" value="remove" class="btn btn-secondary btn-sm" disabled>Review event removal</button>
+  </div>
+</form>
