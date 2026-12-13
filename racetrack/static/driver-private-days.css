@@ -1,0 +1,194 @@
+.driver-rental-page {
+  display: grid;
+  gap: 18px;
+  width: min(900px, 100%);
+  margin-inline: auto;
+}
+
+.driver-event-views {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  width: min(360px, 100%);
+  padding: 4px;
+  gap: 4px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  background: var(--ui-surface);
+}
+
+.spectator-shop-page > .driver-event-views { margin-bottom: 16px; }
+
+.ui-system .main-content .driver-event-views a {
+  display: grid;
+  place-items: center;
+  min-height: 42px;
+  padding: 5px;
+  border-radius: 6px;
+  color: var(--ui-muted);
+  font-size: .86rem;
+  font-weight: 750;
+  text-align: center;
+  text-decoration: none;
+}
+
+.ui-system .main-content .driver-event-views a[aria-current],
+.ui-system .main-content .driver-event-views a:hover {
+  background: var(--ui-surface-blue);
+  color: var(--brand-accent);
+}
+
+.driver-rental-section { display: grid; gap: 9px; min-width: 0; margin: 0; }
+.driver-rental-page :is(h1, h2, p) { margin: 0; }
+.driver-rental-page h1 { font-size: clamp(1.45rem, 3vw, 1.75rem); line-height: 1.2; }
+.driver-rental-page h2, .driver-rental-payment legend { font-size: 1rem; font-weight: 800; color: var(--ui-text); }
+.driver-rental-heading { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.driver-rental-back { width: fit-content; display: inline-flex; align-items: center; min-height: 40px; gap: 5px; font-size: .84rem; font-weight: 750; }
+
+.driver-rental-card {
+  min-width: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 11px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+
+.driver-rental-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.ui-system .main-content .driver-rental-tile {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-content: space-between;
+  align-items: center;
+  min-height: 110px;
+  gap: 10px;
+  padding: 13px;
+  color: var(--ui-text);
+  text-decoration: none;
+}
+.driver-rental-tile .driver-rental-logo { grid-column: 1 / -1; }
+.driver-rental-tile > i, .driver-rental-row > i { color: var(--ui-muted); font-size: .83rem; }
+.ui-system .main-content :is(.driver-rental-tile, .driver-rental-row):hover { background: var(--ui-surface-soft); }
+.driver-rental-logo {
+  display: grid;
+  place-items: center;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border-radius: 9px;
+  color: var(--brand-accent);
+  background: var(--ui-surface-blue);
+}
+.driver-rental-logo.has-logo { background: #f1f5f9; }
+.driver-rental-logo img { width: 34px; height: 34px; object-fit: contain; }
+
+.driver-rental-calendar-layout,
+.driver-rental-cart {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, .8fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.driver-rental-calendar { padding: 12px; }
+.driver-rental-month { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.driver-rental-month nav { display: flex; gap: 4px; }
+.driver-rental-month nav :is(a, span) {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 8px;
+  background: var(--ui-surface-soft);
+  color: var(--ui-text);
+}
+.driver-rental-month nav span { opacity: .45; }
+.driver-rental-calendar table.driver-rental-dates {
+  width: 100%;
+  table-layout: fixed;
+  border-spacing: 3px;
+  border-collapse: separate;
+  margin: 0;
+}
+.ui-system .main-content .driver-rental-dates :is(th, td) {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  text-align: center;
+}
+.ui-system .main-content .driver-rental-dates th { padding-block: 4px; color: var(--ui-muted); font-size: .68rem; font-weight: 750; letter-spacing: 0; }
+.driver-rental-dates td :is(a, span) {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  padding-block: 5px;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  color: var(--ui-muted);
+  font-size: .82rem;
+  font-weight: 750;
+  text-decoration: none;
+}
+.ui-system .main-content .driver-rental-dates td a { color: var(--brand-accent); background: var(--ui-surface-soft); }
+.ui-system .main-content .driver-rental-dates td a:is(:hover, [aria-current]) { border-color: var(--brand-accent); background: var(--ui-surface-blue); }
+
+.ui-system .main-content .driver-rental-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 58px;
+  padding: 10px 12px;
+  color: var(--ui-text);
+  text-decoration: none;
+}
+.driver-rental-row + .driver-rental-row { border-top: 1px solid var(--ui-border); }
+.driver-rental-row > span { display: grid; min-width: 0; flex: 1; gap: 3px; }
+.driver-rental-row small, .driver-rental-note { color: var(--ui-muted); font-size: .8rem; }
+.driver-rental-row .driver-rental-cost { color: var(--brand-accent); font-size: .85rem; }
+.driver-rental-empty { padding: 16px; color: var(--ui-muted); }
+.driver-rental-empty p { font-size: .85rem; }
+.driver-rental-empty strong { color: var(--ui-text); }
+.driver-rental-bookings { width: min(100%, 580px); }
+.driver-rental-bookings summary { padding: 12px; color: var(--ui-text); cursor: pointer; font-weight: 750; }
+.driver-rental-alert { padding: 10px 12px; border-radius: 8px; color: var(--brand-danger); background: var(--brand-danger-soft); }
+
+.driver-rental-cart { grid-template-columns: minmax(0, 1fr) minmax(230px, .58fr); }
+.driver-rental-cart > .driver-rental-section, #private-rental-cart { gap: 14px; }
+.driver-rental-item { display: grid; gap: 12px; padding: 14px; }
+.driver-rental-item-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.driver-rental-item-heading > div { flex: 1 1 105px; }
+.driver-rental-item-heading p, .driver-rental-item-details { color: var(--ui-muted); font-size: .84rem; }
+.driver-rental-item-details { display: grid; gap: 3px; border-top: 1px solid var(--ui-border); padding-top: 10px; }
+.driver-rental-control, .driver-rental-pay-option { min-height: 52px; padding: 8px 12px; display: flex; gap: 8px; align-items: center; }
+.driver-rental-control select { flex: 1; min-width: 0; margin: 0; }
+.driver-rental-control > strong, .driver-rental-pay-option > strong { flex: 1; }
+.driver-rental-control > i, .driver-rental-pay-option > i {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: 0 0 32px;
+  border-radius: 7px;
+  background: var(--ui-surface-blue);
+  color: var(--brand-accent);
+}
+.ui-system .main-content .driver-rental-payment { background: transparent; border: 0; box-shadow: none; min-inline-size: 0; margin: 0; padding: 0; }
+.driver-rental-payment legend { margin-bottom: 8px; padding: 0; }
+.ui-system .main-content .driver-rental-pay-option { margin: 0; cursor: pointer; border-radius: 8px; }
+.driver-rental-pay-option + .driver-rental-pay-option { border-top: 1px solid var(--ui-border); }
+.driver-rental-pay-option:has(:checked) { background: var(--ui-surface-blue); }
+.ui-system .main-content .driver-rental-pay-option input { width: 18px; height: 18px; flex: 0 0 18px; margin: 0; accent-color: var(--ui-primary); }
+.driver-rental-total { position: sticky; top: 16px; display: grid; gap: 10px; padding: 14px; }
+.driver-rental-total > div { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 3px 10px; color: var(--ui-muted); }
+.driver-rental-total strong { color: var(--ui-text); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.driver-rental-total .btn { justify-content: center; min-height: 44px; text-align: center; }
+.driver-rental-total .btn:disabled { opacity: .55; cursor: not-allowed; }
+
+@media (max-width: 1080px) {
+  .driver-rental-calendar-layout, .driver-rental-cart { grid-template-columns: 1fr; }
+  .driver-rental-total { position: static; }
+}
+
+@media (max-width: 460px) {
+  .driver-rental-calendar { padding: 7px; }
+  .driver-rental-calendar table.driver-rental-dates { border-spacing: 2px; }
+  .driver-rental-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

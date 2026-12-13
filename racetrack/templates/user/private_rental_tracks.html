@@ -1,31 +1,41 @@
 {% extends "base.html" %}
+{% from 'user/_rental_track_logo.html' import rental_track_logo with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213') }}">{% endblock %}
 {% block content %}
-<div class="rental-driver-page rental-track-picker">
-  <header class="rental-driver-header">
-    <div><span class="event-page-kicker">Private track time</span><h2>Book the track for your group</h2><p>Choose a track to see its private rental availability. Calendars are available only to signed-in drivers.</p></div>
-    <a class="btn btn-secondary" href="{{ url_for('user.dashboard') }}"><i class="bi bi-arrow-left"></i> Dashboard</a>
-  </header>
+<div class="driver-rental-page">
+  {% include 'user/_event_views.html' %}
   {% if rental_invitations %}
-    <section class="card">
-      <h3>Private day invitations</h3>
-      {% for event in rental_invitations %}
-        <p><a href="{{ url_for('user.private_rental_account_invite', event_id=event.id) }}">{{ event.event_name }}</a> · {{ event.track.name }} · {{ event.event_date.strftime('%b %-d') }} · @{{ event.private_owner.username }}</p>
-      {% endfor %}
+    <section class="driver-rental-section">
+      <h2>Private day invitations</h2>
+      <div class="driver-rental-card">
+        {% for event in rental_invitations %}
+          <a class="driver-rental-row" href="{{ url_for('user.private_rental_account_invite', event_id=event.id) }}">
+            <span><strong>{{ event.event_name }}</strong><small>{{ event.track.name }} · {{ event.event_date.strftime('%b %-d') }} · @{{ event.private_owner.username }}</small></span>
+            <i class="bi bi-chevron-right" aria-hidden="true"></i>
+          </a>
+        {% endfor %}
+      </div>
     </section>
   {% endif %}
-  {% if track_options %}
-    <section class="rental-track-grid">
-      {% for option in track_options %}
-        <a class="card rental-track-card" href="{{ url_for('user.private_rental_calendar', track_id=option.track.id, month=option.next_date.strftime('%Y-%m')) }}">
-          <span class="rental-track-icon"><i class="bi bi-calendar2-week"></i></span>
-          <div><span>{{ option.track.city }}, {{ option.track.state }}</span><h3>{{ option.track.name }}</h3><p>{% if option.count %}Next opening {{ option.next_date.strftime('%B %-d') }} · from {{ money(option.from_cents) }}{% else %}Review your private rental{% endif %}</p></div>
-          <span class="rental-track-count">{% if option.has_booking %}Your booking{% else %}{{ option.count }} slot{{ '' if option.count == 1 else 's' }}{% endif %}</span>
-          <i class="bi bi-arrow-right"></i>
-        </a>
-      {% endfor %}
-    </section>
-  {% else %}
-    <section class="card rental-driver-empty"><i class="bi bi-calendar2"></i><h3>No private rental dates are open yet</h3><p>Track offices will appear here as soon as they publish availability.</p><a href="{{ url_for('user.tracks_directory') }}">Browse tracks</a></section>
-  {% endif %}
+
+  <section class="driver-rental-section">
+    <h1>Choose a track</h1>
+    {% if track_options %}
+      <div class="driver-rental-tiles">
+        {% for option in track_options %}
+          <a class="driver-rental-card driver-rental-tile" href="{{ url_for('user.private_rental_calendar', track_id=option.track.id, month=option.next_date.strftime('%Y-%m')) }}">
+            {{ rental_track_logo(option.track) }}
+            <strong>{{ option.track.name }}</strong>
+            <i class="bi bi-chevron-right" aria-hidden="true"></i>
+          </a>
+        {% endfor %}
+      </div>
+    {% else %}
+      <div class="driver-rental-card driver-rental-empty">
+        <strong>No open private days</strong>
+        <p>Tracks will appear here as they publish rental dates.</p>
+      </div>
+    {% endif %}
+  </section>
 </div>
 {% endblock %}

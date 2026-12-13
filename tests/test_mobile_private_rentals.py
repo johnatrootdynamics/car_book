@@ -118,6 +118,53 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertEqual(self.client.get(route, headers=self.staff_headers).status_code, 403)
 
     @patch("racetrack.user_routes._safe_send_email")
+    def test_web_driver_selects_date_then_session_and_reviews_the_cart(self, send_email):
+        with self.app.app_context():
+            driver = db.session.get(User, self.driver_ids[0])
+            credentials = {"_user_id": driver.get_id(), "credential_version": credential_fingerprint(driver)}
+            morning = self.slot("Morning rental", 55)
+            morning.price_cents = 0
+            afternoon = self.slot("Afternoon rental", 55, hour=13)
+            other_day = self.slot("Another date rental", 56)
+            self.book(self.slot("Someone else's checkout", 55, hour=16), self.driver_ids[1])
+            day, morning_id, afternoon_id, other_day_id = morning.slot_date, morning.id, afternoon.id, other_day.id
+            db.session.commit()
+
+        origin = "https://localhost"
+        calendar = f"/user/tracks/{self.track_id}/private-rentals?month={day:%Y-%m}"
+        self.assertEqual(self.app.test_client().get(calendar, base_url=origin).status_code, 302)
+        with self.client.session_transaction(base_url=origin) as session:
+            session.update(credentials)
+        self.assertIn(b"Choose a track", self.client.get("/user/private-rentals", base_url=origin).data)
+        month_page = self.client.get(calendar, base_url=origin)
+        self.assertIn(b"Select a date to see its rental times.", month_page.data)
+        self.assertNotIn(b"Morning rental", month_page.data)
+        selected_date = self.client.get(f"{calendar}&day={day}", base_url=origin)
+        self.assertIn(f"slot={morning_id}".encode(), selected_date.data)
+        self.assertIn(f"slot={afternoon_id}".encode(), selected_date.data)
+        self.assertNotIn(f"slot={other_day_id}".encode(), selected_date.data)
+        self.assertNotIn(b"Someone else's checkout", selected_date.data)
+
+        cart_url = f"{calendar}&slot={morning_id}"
+        cart = self.client.get(cart_url, base_url=origin)
+        self.assertIn(b"Your cart", cart.data)
+        self.assertIn(b"Morning rental", cart.data)
+        self.assertNotIn(b"Afternoon rental", cart.data)
+        csrf_token = PageMarkup(cart.get_data(as_text=True)).csrf_token
+        post_url = f"/user/private-rentals/slots/{morning_id}/book"
+        form = {"csrf_token": csrf_token, "car_id": self.car_ids[0], "payment_method": "other"}
+        headers = {"Referer": origin + cart_url}
+        changed_price = self.client.post(post_url, base_url=origin, headers=headers, data={**form, "price_cents": 1})
+        self.assertEqual(changed_price.location, cart_url)
+        with self.app.app_context():
+            self.assertIsNone(PrivateRentalBooking.query.filter_by(slot_id=morning_id).first())
+
+        booked = self.client.post(post_url, base_url=origin, headers=headers, data={**form, "price_cents": 0})
+        self.assertTrue(booked.location.startswith("/user/events/"))
+        self.assertIn(b"Private day booked", self.client.get(cart_url, base_url=origin).data)
+        send_email.assert_called_once()
+
+    @patch("racetrack.user_routes._safe_send_email")
     def test_username_invitations_are_scoped_and_roster_includes_shared_link_guests(self, send_email):
         host_id, named_id = self.driver_ids
         with self.app.app_context():

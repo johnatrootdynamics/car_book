@@ -98,7 +98,7 @@ from .services.rental_invite_service import (
     send_private_rental_invitations,
 )
 from .services.rental_calendar_service import (
-    customer_rental_slots, lock_rental_track, refresh_rental_calendar, rental_day_is_unavailable,
+    customer_rental_slots, lock_rental_track, refresh_rental_calendar, rental_day_is_unavailable, rental_today,
 )
 from .services.run_service import expire_stale_track_states
 from .services.ticket_service import (
@@ -1211,7 +1211,7 @@ def private_rental_tracks():
     refresh_rental_calendar()
     slots = (
         PrivateRentalSlot.query.filter(
-            PrivateRentalSlot.slot_date >= date.today(),
+            PrivateRentalSlot.slot_date >= rental_today(),
             PrivateRentalSlot.is_active.is_(True),
         )
         .order_by(PrivateRentalSlot.slot_date.asc(), PrivateRentalSlot.start_time.asc())
@@ -1224,30 +1224,14 @@ def private_rental_tracks():
         booking = bookings_by_slot.get(slot.id)
         if booking and booking.user_id != current_user.id:
             continue
-        summary = availability_by_track.setdefault(
-            slot.track_id,
-            {
-                "track": slot.track,
-                "count": 0,
-                "from_cents": slot.price_cents,
-                "next_date": slot.slot_date,
-                "has_booking": False,
-            },
-        )
-        if booking:
-            summary["has_booking"] = True
-        else:
-            summary["count"] += 1
-        summary["from_cents"] = min(summary["from_cents"], slot.price_cents)
-        summary["next_date"] = min(summary["next_date"], slot.slot_date)
+        availability_by_track.setdefault(slot.track_id, {"track": slot.track, "next_date": slot.slot_date})
     return render_template(
         "user/private_rental_tracks.html",
         rental_invitations=received_private_rental_invites(current_user.id),
         track_options=sorted(
             availability_by_track.values(),
-            key=lambda item: (item["next_date"], item["track"].name.lower()),
+            key=lambda item: item["track"].name.casefold(),
         ),
-        money=_money,
     )
 
 
@@ -1259,11 +1243,12 @@ def private_rental_calendar(track_id):
         return guard
     track = Track.query.get_or_404(track_id)
     refresh_rental_calendar(track.id)
-    calendar = rental_month_context(request.args.get("month"))
+    today = rental_today()
+    calendar = rental_month_context(request.args.get("month"), today=today)
     slots = (
         PrivateRentalSlot.query.filter(
             PrivateRentalSlot.track_id == track.id,
-            PrivateRentalSlot.slot_date >= calendar["range_start"],
+            PrivateRentalSlot.slot_date >= max(today, calendar["first"]),
             PrivateRentalSlot.slot_date <= calendar["range_end"],
             PrivateRentalSlot.is_active.is_(True),
         )
@@ -1273,11 +1258,31 @@ def private_rental_calendar(track_id):
     bookings_by_slot = active_bookings_by_slot([slot.id for slot in slots])
     slots = customer_rental_slots(slots, bookings_by_slot)
     slots_by_date = {}
-    payment_choices_by_slot = {}
+    selected_slot = None
+    slot_id = request.args.get("slot", type=int)
     for slot in slots:
+        booking = bookings_by_slot.get(slot.id)
+        if booking and booking.user_id != current_user.id:
+            continue
+        if slot.id == slot_id:
+            selected_slot = slot
+        if slot.slot_date.month != calendar["first"].month:
+            continue
         slots_by_date.setdefault(slot.slot_date, []).append(slot)
-        payment_choices_by_slot[slot.id] = _configured_payment_choices(track, slot.price_cents)
-    cars = Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all()
+    if selected_slot:
+        selected_booking = bookings_by_slot.get(selected_slot.id)
+        return render_template(
+            "user/private_rental_checkout.html",
+            track=track, slot=selected_slot, booking=selected_booking, money=_money,
+            cars=Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all() if not selected_booking else [],
+            payment_choices=_configured_payment_choices(track, selected_slot.price_cents) if not selected_booking else [],
+        )
+
+    try:
+        day = date.fromisoformat(request.args.get("day", ""))
+    except ValueError:
+        day = None
+    selected_day = day if day in slots_by_date else None
     my_bookings = (
         PrivateRentalBooking.query.join(
             PrivateRentalSlot,
@@ -1286,7 +1291,7 @@ def private_rental_calendar(track_id):
         .filter(
             PrivateRentalBooking.user_id == current_user.id,
             PrivateRentalSlot.track_id == track.id,
-            PrivateRentalSlot.slot_date >= date.today(),
+            PrivateRentalSlot.slot_date >= today,
             PrivateRentalBooking.status.in_(("pending", "confirmed")),
         )
         .order_by(PrivateRentalSlot.slot_date.asc(), PrivateRentalSlot.start_time.asc())
@@ -1297,13 +1302,12 @@ def private_rental_calendar(track_id):
         "user/private_rental_calendar.html",
         track=track,
         calendar=calendar,
-        slots=slots,
         slots_by_date=slots_by_date,
         bookings_by_slot=bookings_by_slot,
-        payment_choices_by_slot=payment_choices_by_slot,
-        cars=cars,
         my_bookings=my_bookings,
-        today=date.today(),
+        selected_day=selected_day,
+        unavailable=slot_id is not None,
+        today=today,
         money=_money,
     )
 
@@ -1323,14 +1327,11 @@ def private_rental_book(slot_id):
         "user.private_rental_calendar",
         track_id=slot.track_id,
         month=slot.slot_date.strftime("%Y-%m"),
+        day=slot.slot_date.isoformat(),
     )
-    calendar_external_url = url_for(
-        "user.private_rental_calendar",
-        track_id=slot.track_id,
-        month=slot.slot_date.strftime("%Y-%m"),
-        _external=True,
-    )
-    if not slot.is_active or slot.slot_date < date.today():
+    checkout_args = {"track_id": slot.track_id, "month": slot.slot_date.strftime("%Y-%m"), "slot": slot.id}
+    checkout_url = url_for("user.private_rental_calendar", **checkout_args)
+    if not slot.is_active or slot.slot_date < rental_today():
         flash("That private rental slot is no longer available.", "error")
         return redirect(calendar_url)
 
@@ -1344,19 +1345,22 @@ def private_rental_book(slot_id):
     if rental_day_is_unavailable(slot):
         flash("That private rental day is no longer available.", "error")
         return redirect(calendar_url)
+    if "price_cents" in request.form and request.form.get("price_cents", type=int) != slot.price_cents:
+        flash("The rental price changed. Review the updated total before booking.", "error")
+        return redirect(checkout_url)
 
     car_id = request.form.get("car_id", type=int)
     car = Car.query.filter_by(id=car_id, user_id=current_user.id).first()
     if not car:
         flash("Choose one of your vehicles before booking.", "error")
-        return redirect(calendar_url)
+        return redirect(checkout_url)
 
     payment_choices = _configured_payment_choices(slot.track, slot.price_cents)
     allowed_providers = {value for value, _label in payment_choices}
     payment_method = (request.form.get("payment_method") or "").strip().lower()
     if payment_method not in allowed_providers:
         flash("Choose an available payment method.", "error")
-        return redirect(calendar_url)
+        return redirect(checkout_url)
     credentials = _payment_credentials(slot.track, payment_method)
     booking = create_rental_hold(slot, current_user.id, car.id, payment_method, credentials["mode"])
 
@@ -1373,7 +1377,7 @@ def private_rental_book(slot_id):
         _start_private_rental_payment(
             booking,
             url_for(success_endpoint, booking_id=booking.id, _external=True),
-            calendar_external_url,
+            url_for("user.private_rental_calendar", _external=True, **checkout_args),
         )
         db.session.commit()
         return redirect(booking.provider_checkout_url)
@@ -1381,7 +1385,7 @@ def private_rental_book(slot_id):
         current_app.logger.exception("Private rental checkout creation failed")
         db.session.rollback()
         flash("Payment checkout could not be started. Please try again.", "error")
-        return redirect(calendar_url)
+        return redirect(checkout_url)
 
 
 @user_bp.route("/private-rentals/bookings/<int:booking_id>/success")
@@ -1403,6 +1407,7 @@ def private_rental_booking_success(booking_id):
             "user.private_rental_calendar",
             track_id=booking.slot.track_id,
             month=booking.slot.slot_date.strftime("%Y-%m"),
+            slot=booking.slot_id,
         )
     )
 
@@ -1432,6 +1437,7 @@ def private_rental_booking_release(booking_id):
             "user.private_rental_calendar",
             track_id=booking.slot.track_id,
             month=booking.slot.slot_date.strftime("%Y-%m"),
+            day=booking.slot.slot_date.isoformat(),
         )
     )
 
@@ -1792,9 +1798,6 @@ def spectator_tickets(event_id):
 @user_bp.route("/spectator/events")
 def spectator_events():
     q = (request.args.get("q") or "").strip()
-    driver_calendar = current_user.is_authenticated and current_user.account_type == "user"
-    if driver_calendar:
-        refresh_rental_calendar()
     query = Event.query.join(Track, Track.id == Event.track_id).filter(
         Event.event_date >= date.today(),
         Event.event_type == "public",
@@ -1809,45 +1812,19 @@ def spectator_events():
         )
     events = query.order_by(Event.event_date.asc()).limit(60).all()
     calendar = rental_month_context(request.args.get("month"))
-    visible_event_filter = Event.event_type == "public"
-    if driver_calendar:
-        visible_event_filter = or_(
-            Event.event_type == "public", Event.private_owner_user_id == current_user.id,
-            db.session.query(EventRegistration.id).filter_by(event_id=Event.id, user_id=current_user.id).exists(),
-        )
     calendar_events_query = Event.query.join(Track, Track.id == Event.track_id).filter(
-        visible_event_filter,
+        Event.event_type == "public",
         Event.event_date >= calendar["range_start"],
         Event.event_date <= calendar["range_end"],
     )
-    calendar_slots_query = PrivateRentalSlot.query.join(Track, Track.id == PrivateRentalSlot.track_id).filter(
-        PrivateRentalSlot.is_active.is_(True),
-        PrivateRentalSlot.slot_date >= calendar["range_start"],
-        PrivateRentalSlot.slot_date <= calendar["range_end"],
-    )
     if q:
-        like = f"%{q}%"
         calendar_events_query = calendar_events_query.filter(
             Event.event_name.ilike(like) | Track.name.ilike(like) |
             Track.city.ilike(like) | Track.state.ilike(like)
         )
-        calendar_slots_query = calendar_slots_query.filter(
-            PrivateRentalSlot.name.ilike(like) | Track.name.ilike(like) |
-            Track.city.ilike(like) | Track.state.ilike(like)
-        )
-    calendar_events = calendar_events_query.all()
-    calendar_slots = calendar_slots_query.all() if driver_calendar else []
     calendar_items_by_date = {}
-    for event in calendar_events:
+    for event in calendar_events_query.order_by(Event.event_date, Event.event_start_time):
         calendar_items_by_date.setdefault(event.event_date, []).append({"kind": "event", "event": event})
-    bookings_by_slot = active_bookings_by_slot([slot.id for slot in calendar_slots])
-    calendar_slots = customer_rental_slots(calendar_slots, bookings_by_slot)
-    for slot in calendar_slots:
-        if bookings_by_slot.get(slot.id) and bookings_by_slot[slot.id].event_id:
-            continue
-        calendar_items_by_date.setdefault(slot.slot_date, []).append({
-            "kind": "rental", "slot": slot, "booking": bookings_by_slot.get(slot.id)
-        })
     ticket_types_by_event = {}
     availability_by_event = {}
     for event in events:
@@ -2481,6 +2458,7 @@ def private_rental_paypal_return(booking_id):
         "user.private_rental_calendar",
         track_id=booking.slot.track_id,
         month=booking.slot.slot_date.strftime("%Y-%m"),
+        slot=booking.slot_id,
     )
     if (
         booking.payment_method != "paypal"
@@ -3511,6 +3489,11 @@ def car_new():
         invite_token = request.args.get("invite", "")
         if invite_token and private_rental_event_for_invite(invite_token):
             return redirect(url_for("user.private_rental_invite", token=invite_token))
+        rental_slot_id = request.args.get("rental_slot", type=int)
+        slot = db.session.get(PrivateRentalSlot, rental_slot_id) if rental_slot_id else None
+        if slot and slot.is_active and slot.slot_date >= rental_today():
+            return redirect(url_for("user.private_rental_calendar", track_id=slot.track_id,
+                                    month=slot.slot_date.strftime("%Y-%m"), slot=slot.id))
         return redirect(url_for("user.dashboard"))
     return render_template("user/car_form.html", form=form, title="Add Car", car=None)
 

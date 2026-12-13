@@ -1,0 +1,4 @@
+<nav class="driver-event-views" aria-label="Event views">
+  <a href="{{ url_for('user.spectator_events') }}"{% if request.endpoint == 'user.spectator_events' %} aria-current="page"{% endif %}>Public events</a>
+  <a href="{{ url_for('user.private_rental_tracks') }}"{% if request.endpoint != 'user.spectator_events' %} aria-current="page"{% endif %}>Private days</a>
+</nav>

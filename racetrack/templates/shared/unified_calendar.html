@@ -10,12 +10,14 @@
     {% if bulk_select %}<button class="btn btn-secondary btn-sm" type="button" aria-pressed="false" data-calendar-select hidden>Select dates</button>{% endif %}
   </div>
   {% if bulk_select %}{% include 'employee/_event_calendar_actions.html' %}{% endif %}
+  {% if calendar_audience == 'employee' %}
   <div class="rental-calendar-legend" aria-label="Calendar legend">
     <span><i class="calendar-public"></i> Public event</span>
     <span><i class="is-available"></i> Private rental available</span>
     <span><i class="is-booked"></i> Private event booked</span>
     <span><i class="is-held"></i> Checkout hold</span>
   </div>
+  {% endif %}
   <div class="unified-calendar-scroll" tabindex="0" aria-label="Scrollable {{ calendar.label }} calendar">
     <div class="rental-calendar unified-calendar-grid" role="grid" aria-label="{{ calendar.label }} event schedule">
       {% for weekday in ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'] %}<div class="rental-weekday" role="columnheader">{{ weekday }}</div>{% endfor %}

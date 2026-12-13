@@ -1,0 +1,6 @@
+{% macro rental_track_logo(track) %}
+  {% set logo = asset_url(track.logo_image_path) if track.logo_image_path else none %}
+  <span class="driver-rental-logo{% if logo %} has-logo{% endif %}">
+    {% if logo %}<img src="{{ logo }}" alt="">{% else %}<i class="bi bi-flag-fill" aria-hidden="true"></i>{% endif %}
+  </span>
+{% endmacro %}

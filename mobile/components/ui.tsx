@@ -6,7 +6,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { palette, shadow } from '@/lib/theme';
 import { BrandLogo } from '@/components/BrandLogo';
 
-export function Screen({ children, scroll = true, showBrand = false, header }: PropsWithChildren<{ scroll?: boolean; showBrand?: boolean; header?: ReactNode }>) {
+export function Screen({ children, scroll = true, showBrand = false, header, footer }: PropsWithChildren<{ scroll?: boolean; showBrand?: boolean; header?: ReactNode; footer?: ReactNode }>) {
   const segments = useSegments();
   const firstSegment = String(segments[0] || '');
   const ownsTopSafeArea = !firstSegment || firstSegment === '(tabs)' || firstSegment === 'login' || firstSegment === 'change-password';
@@ -16,6 +16,7 @@ export function Screen({ children, scroll = true, showBrand = false, header }: P
   return <SafeAreaView edges={ownsTopSafeArea ? ['top'] : []} style={styles.screen}>
     {header ? <View style={styles.screenHeader}>{header}</View> : null}
     {content}
+    {footer ? <SafeAreaView edges={['bottom']} style={styles.screenFooter}>{footer}</SafeAreaView> : null}
   </SafeAreaView>;
 }
 
@@ -67,6 +68,7 @@ export const ui = StyleSheet.create({
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: palette.canvas },
   screenHeader: { paddingTop: 4, paddingHorizontal: 18 },
+  screenFooter: { paddingHorizontal: 18, paddingVertical: 12, borderTopWidth: 1, borderTopColor: palette.line, backgroundColor: palette.surface },
   brandBar: { paddingBottom: 14, borderBottomWidth: 1, borderBottomColor: palette.line },
   content: { flexGrow: 1, padding: 18, paddingBottom: 36, gap: 16 },
   contentWithHeader: { paddingTop: 10 },
