@@ -130,6 +130,41 @@ class TrackEmailTemplate(db.Model):
     )
 
 
+class Coupon(db.Model):
+    __tablename__ = "coupons"
+    __table_args__ = (db.UniqueConstraint("scope", "code", name="uq_coupon_scope_code"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    scope = db.Column(db.String(32), nullable=False)
+    code = db.Column(db.String(40), nullable=False)
+    percent = db.Column(db.Integer, nullable=False)
+    products = db.Column(db.JSON, nullable=False)
+    event_id = db.Column(db.Integer, nullable=True)
+    max_uses = db.Column(db.Integer, nullable=True)
+    per_customer = db.Column(db.Integer, nullable=True)
+    expires_on = db.Column(db.Date, nullable=True)
+    revoked_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+
+
+class CouponUse(db.Model):
+    __tablename__ = "coupon_uses"
+    __table_args__ = (
+        db.UniqueConstraint("order_kind", "order_id", name="uq_coupon_use_order"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    coupon_id = db.Column(db.Integer, db.ForeignKey("coupons.id"), nullable=False, index=True)
+    order_kind = db.Column(db.String(20), nullable=False)
+    order_id = db.Column(db.Integer, nullable=False)
+    customer_key = db.Column(db.String(64), nullable=False)
+    discount_cents = db.Column(db.Integer, nullable=False)
+    checkout_url = db.Column(db.Text, nullable=True)
+    created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+    used_at = db.Column(db.DateTime, nullable=True)
+    released_at = db.Column(db.DateTime, nullable=True)
+
+
 class TrackPaymentMethod(db.Model):
     __tablename__ = "track_payment_methods"
 

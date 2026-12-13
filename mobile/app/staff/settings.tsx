@@ -1,4 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
+import { router } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -142,6 +143,8 @@ export default function StaffSettingsScreen() {
         </View>
       </View>
     </Card>
+
+    <Button title="Coupons" tone="secondary" onPress={() => router.push('/coupons')} />
 
     <SectionTitle title="Payment providers" />
     {data.payments.map(payment => <Card key={payment.provider} style={styles.provider}>

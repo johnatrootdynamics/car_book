@@ -55,6 +55,7 @@ from .models import (
     VendorAccount,
     db,
 )
+from .services.coupon_service import CouponError, coupon_dashboard, create_coupon, revoke_coupon
 from .services.boldsign_service import (
     create_embedded_template_url,
     get_embedded_template_edit_url,
@@ -1915,6 +1916,42 @@ def resend_order_email(kind, order_id):
     else:
         flash(success_message, "success")
     return redirect(url_for("employee.order_detail", kind=kind, order_id=order_id))
+
+
+@employee_bp.route("/settings/coupons", methods=["GET", "POST"])
+@login_required
+def coupons():
+    guard = require_office_staff()
+    if guard:
+        return guard
+    track_id = active_track_id()
+    submitted = {}
+    if request.method == "POST":
+        submitted = request.form.to_dict()
+        submitted["products"] = request.form.getlist("products")
+        try:
+            create_coupon(track_id, submitted)
+        except CouponError as exc:
+            flash(str(exc), "error")
+        else:
+            flash("Coupon created.", "success")
+            return redirect(url_for("employee.coupons"))
+    return render_template(
+        "shared/coupons.html", dashboard=coupon_dashboard(track_id), submitted=submitted,
+        settings_url=url_for("employee.settings"), revoke_endpoint="employee.coupon_revoke",
+        enterprise=track_id is None,
+    )
+
+
+@employee_bp.post("/settings/coupons/<int:coupon_id>/revoke")
+@login_required
+def coupon_revoke(coupon_id):
+    guard = require_office_staff()
+    if guard:
+        return guard
+    revoke_coupon(active_track_id(), coupon_id)
+    flash("Coupon revoked.", "success")
+    return redirect(url_for("employee.coupons"))
 
 
 @employee_bp.route("/settings", methods=["GET"])

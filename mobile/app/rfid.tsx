@@ -2,6 +2,7 @@ import { useFocusEffect, useLocalSearchParams, router } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { CheckoutCoupon, useCheckoutCoupon } from '@/components/CheckoutCoupon';
 import { Button, Card, Empty, Field, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { openPaymentCheckout, supportsPayPalAppSwitch, type PaymentCheckout } from '@/lib/payment-checkout';
 import { palette } from '@/lib/theme';
@@ -68,6 +69,7 @@ export default function RfidScreen() {
     api<{ order: Order }>(`/driver/rfid/orders/${orderId}`).then(body => {
       if (body.order.payment_status === 'paid') setNotice('Payment confirmed. Your RFID tag order is ready for fulfillment.');
       else if (params.checkout_status === 'canceled') setNotice('Checkout was canceled. No tag order was charged.');
+      else if (body.order.payment_status === 'failed') setNotice('Payment did not complete. You can start a new order.');
       else setNotice('Payment is still processing. This page will update when it is confirmed.');
       return load();
     }).catch(caught => setError(caught instanceof Error ? caught.message : 'Unable to confirm the order.'));
@@ -75,17 +77,19 @@ export default function RfidScreen() {
 
   const availableCars = data?.cars.filter(car => !car.tag && !car.open_order) || [];
   const selectedCars = useMemo(() => availableCars.filter(car => selected.includes(car.id)), [availableCars, selected]);
-  const total = (data?.unit_price || 0) * selectedCars.length;
+  const subtotal = (data?.unit_price || 0) * selectedCars.length;
+  const coupon = useCheckoutCoupon(api, '/driver/rfid/orders', { car_ids: selected }, subtotal);
+  const total = coupon.total;
   const addressComplete = Object.values(shipping).every(value => value.trim());
   const toggleCar = (carId: number) => setSelected(current => current.includes(carId) ? current.filter(id => id !== carId) : [...current, carId]);
 
   const purchase = async () => {
-    if (!selected.length) return;
+    if (!selected.length || !coupon.ready) return;
     setBusy('purchase'); setError(''); setNotice('');
     try {
       const result = await api<CheckoutResponse>('/driver/rfid/orders', {
         method: 'POST',
-        body: JSON.stringify({ car_ids: selected, payment_method: provider, shipping, paypal_app_switch: supportsPayPalAppSwitch }),
+        body: JSON.stringify({ car_ids: selected, payment_method: provider, shipping, paypal_app_switch: supportsPayPalAppSwitch, ...coupon.checkoutFields }),
       });
       if (result.completed) {
         setSelected([]); setNotice('Your RFID tag order has been placed.'); await load(); return;
@@ -93,7 +97,9 @@ export default function RfidScreen() {
       const outcome = await openPaymentCheckout(result, account?.email);
       if (outcome === 'success') {
         const status = await api<{ order: Order }>(`/driver/rfid/orders/${result.order.id}`);
-        setNotice(status.order.payment_status === 'paid' ? 'Payment confirmed. Your tag order is ready for fulfillment.' : 'Payment is still processing.');
+        if (status.order.payment_status === 'paid') setNotice('Payment confirmed. Your tag order is ready for fulfillment.');
+        else if (status.order.payment_status === 'failed') setNotice('Payment did not complete. You can start a new order.');
+        else setNotice('Payment is still processing.');
       } else {
         setNotice('No payment was completed. You can start a new order when ready.');
       }
@@ -146,9 +152,10 @@ export default function RfidScreen() {
         <View style={styles.formRow}><View style={styles.grow}><Text style={ui.label}>City</Text><Field value={shipping.city} onChangeText={value => setShipping({ ...shipping, city: value })} /></View><View style={styles.stateField}><Text style={ui.label}>State</Text><Field autoCapitalize="characters" value={shipping.state} onChangeText={value => setShipping({ ...shipping, state: value })} /></View></View>
         <View><Text style={ui.label}>Postal code</Text><Field autoCapitalize="characters" value={shipping.postal_code} onChangeText={value => setShipping({ ...shipping, postal_code: value })} /></View>
       </Card>
+      {subtotal > 0 ? <CheckoutCoupon coupon={coupon} disabled={busy !== ''} /> : null}
       {total > 0 ? <><SectionTitle title="Payment method" /><View style={styles.stack}>{data.payment_methods.map(method => <Pressable key={method.provider} onPress={() => setProvider(method.provider)} style={[styles.method, provider === method.provider && styles.selectedRow]}><View style={[styles.providerMark, method.provider === 'paypal' ? styles.paypal : styles.stripe]}><Text style={styles.providerLetter}>{method.provider === 'paypal' ? 'P' : 'S'}</Text></View><View style={styles.grow}><Text style={styles.rowTitle}>{method.label}</Text><Text style={ui.body}>{method.provider === 'paypal' ? 'Finish securely with PayPal' : 'Credit or debit card through Stripe'}</Text></View><View style={[styles.radio, provider === method.provider && styles.radioSelected]} /></Pressable>)}</View></> : null}
-      <Card style={styles.summary}><View style={ui.between}><Text style={ui.body}>{selectedCars.length} vehicle tag{selectedCars.length === 1 ? '' : 's'}</Text><Text style={styles.summaryValue}>{money(total)}</Text></View><View style={styles.rule} /><View style={ui.between}><Text style={styles.totalLabel}>Total</Text><Text style={styles.total}>{money(total)}</Text></View></Card>
-      <Button title={busy === 'purchase' ? 'Opening secure checkout…' : total <= 0 ? 'Place free tag order' : `Pay ${money(total)}`} disabled={busy !== '' || !addressComplete || (total > 0 && !provider)} onPress={purchase} />
+      <Card style={styles.summary}><View style={ui.between}><Text style={ui.body}>{selectedCars.length} vehicle tag{selectedCars.length === 1 ? '' : 's'}</Text><Text style={styles.summaryValue}>{money(subtotal)}</Text></View><View style={styles.rule} /><View style={ui.between}><Text style={styles.totalLabel}>Total</Text><Text style={styles.total}>{money(total)}</Text></View></Card>
+      <Button title={busy === 'purchase' ? 'Opening secure checkout…' : total <= 0 ? 'Place free tag order' : `Pay ${money(total)}`} disabled={busy !== '' || !addressComplete || !coupon.ready || (total > 0 && !provider)} onPress={purchase} />
       {total > 0 && !data.payment_methods.length ? <Text style={styles.errorText}>Enterprise tag payments have not been configured yet.</Text> : null}
     </> : null}
 

@@ -32,20 +32,24 @@ export function NativeDateTimeField({
     if (Platform.OS !== 'ios') setOpen(false);
     onChange(next);
   };
+  const done = () => {
+    if (!value) onChange(selected);
+    setOpen(false);
+  };
   return <View style={styles.fieldGroup}>
     <View style={styles.labelRow}><Text style={styles.label}>{label}</Text>{optional ? <Text style={styles.optional}>Optional</Text> : null}</View>
     <Pressable onPress={() => setOpen(true)} style={({ pressed }) => [styles.pickerButton, pressed && styles.pressed]}>
       <Text style={[styles.pickerValue, !value && styles.placeholder]}>{value ? displayValue(value, mode) : mode === 'date' ? 'Choose a date' : 'Choose a time'}</Text>
       <Text style={styles.chevron}>›</Text>
     </Pressable>
-    {optional && value ? <Pressable onPress={() => onChange(null)} style={styles.clearButton}><Text style={styles.clearText}>Clear time</Text></Pressable> : null}
+    {optional && value ? <Pressable onPress={() => onChange(null)} style={styles.clearButton}><Text style={styles.clearText}>{mode === 'date' ? 'Clear date' : 'Clear time'}</Text></Pressable> : null}
     {open && Platform.OS !== 'ios' ? <DateTimePicker themeVariant="dark" value={selected} mode={mode} minuteInterval={mode === 'time' ? minuteInterval : undefined} minimumDate={minimumDate} maximumDate={maximumDate} onValueChange={update} onDismiss={() => setOpen(false)} /> : null}
     {Platform.OS === 'ios' ? <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
       <Pressable style={styles.modalShade} onPress={() => setOpen(false)}>
         <Pressable style={styles.modalCard} onPress={event => event.stopPropagation()}>
-          <View style={styles.modalHead}><Text style={styles.modalTitle}>{label}</Text><Pressable onPress={() => setOpen(false)}><Text style={styles.done}>Done</Text></Pressable></View>
+          <View style={styles.modalHead}><Text style={styles.modalTitle}>{label}</Text><Pressable onPress={done}><Text style={styles.done}>Done</Text></Pressable></View>
           <DateTimePicker themeVariant="dark" value={selected} mode={mode} display={mode === 'date' ? 'inline' : 'spinner'} minuteInterval={mode === 'time' ? minuteInterval : undefined} minimumDate={minimumDate} maximumDate={maximumDate} accentColor={palette.accent} onValueChange={update} onDismiss={() => setOpen(false)} />
-          <Button title="Use this selection" onPress={() => setOpen(false)} />
+          <Button title="Use this selection" onPress={done} />
         </Pressable>
       </Pressable>
     </Modal> : null}

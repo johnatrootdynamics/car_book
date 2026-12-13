@@ -131,12 +131,12 @@ def lock_rental_booking(booking):
     return PrivateRentalSlot.query.filter_by(id=booking.slot_id).populate_existing().with_for_update().one()
 
 
-def create_rental_hold(slot, user_id, car_id, payment_method, payment_mode):
+def create_rental_hold(slot, user_id, car_id, payment_method, payment_mode, *, amount_cents=None):
     booking = PrivateRentalBooking(
         slot_id=slot.id,
         user_id=user_id,
         car_id=car_id,
-        amount_cents=max(0, slot.price_cents or 0),
+        amount_cents=max(0, slot.price_cents or 0) if amount_cents is None else amount_cents,
         payment_method=payment_method,
         payment_mode=payment_mode,
         payment_status="pending",

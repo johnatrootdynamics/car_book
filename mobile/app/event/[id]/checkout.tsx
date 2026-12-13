@@ -3,6 +3,7 @@ import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { CheckoutCoupon, useCheckoutCoupon } from '@/components/CheckoutCoupon';
 import { cartPrice, CheckoutCart, CheckoutFooter, CheckoutItem, CheckoutNotice, CheckoutPayment, CheckoutVehicle } from '@/components/CheckoutCart';
 import { Button, Card, Empty, Hero, Loading, Screen } from '@/components/ui';
 import { timeLabel } from '@/lib/format';
@@ -44,6 +45,8 @@ export default function DriverCheckoutScreen() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const path = `/driver/events/${eventId}/checkout`;
+  const coupon = useCheckoutCoupon(api, path, {}, data?.event.prices.driver ?? 0);
 
   const load = useCallback(async () => {
     if (account?.type !== 'user' || !eventId) return;
@@ -82,12 +85,12 @@ export default function DriverCheckoutScreen() {
   }, [params.checkout_status, params.order_id, refreshOrder]);
 
   const purchase = async () => {
-    if (!carId || !provider) return;
+    if (!carId || !coupon.ready || (coupon.total > 0 && !provider)) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await api<CheckoutResponse>(`/driver/events/${eventId}/checkout`, {
+      const result = await api<CheckoutResponse>(path, {
         method: 'POST',
-        body: JSON.stringify({ car_id: carId, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch }),
+        body: JSON.stringify({ car_id: carId, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch, ...coupon.checkoutFields }),
       });
       setOrder(result.order);
       if (result.completed) {
@@ -116,7 +119,7 @@ export default function DriverCheckoutScreen() {
   if (!data) return <Screen><BackButton eventId={eventId} /><Empty title="Checkout unavailable" detail={error || 'Try again in a moment.'} /><Button title="Try again" onPress={load} /></Screen>;
 
   const { event, cars, payment_methods: methods } = data;
-  const amount = event.prices.driver;
+  const amount = coupon.total;
   const price = cartPrice(amount);
   const remaining = event.availability?.driver;
   const start = event.start_time ? timeLabel(event.start_time) : '';
@@ -125,16 +128,17 @@ export default function DriverCheckoutScreen() {
   const payTitle = busy ? 'Preparing checkout…' : amount === 0 ? 'Confirm driver ticket' : provider === 'paypal' ? 'Pay with PayPal' : 'Continue to payment';
 
   return <CheckoutCart footer={<CheckoutFooter total={price} error={error}>
-    <Button title={payTitle} onPress={purchase} disabled={busy || !carId || !provider || !methods.length || remaining?.sold_out} />
+    <Button title={payTitle} onPress={purchase} disabled={busy || !carId || !coupon.ready || (amount > 0 && !provider) || remaining?.sold_out} />
   </CheckoutFooter>}>
     {!router.canGoBack() ? <BackButton eventId={eventId} /> : null}
-    <CheckoutItem name={event.name} track={event.track} date={event.date} details={details} price={price}>
+    <CheckoutItem name={event.name} track={event.track} date={event.date} details={details} price={cartPrice(event.prices.driver)}>
       {remaining && !remaining.unlimited ? <CheckoutNotice text={`${remaining.remaining ?? 0} driver spots left`} /> : null}
     </CheckoutItem>
     {notice ? <CheckoutNotice text={notice} /> : null}
     <CheckoutVehicle cars={cars} selectedId={carId} onSelect={setCarId} onAdd={() => router.push('/car/new')} busy={busy} />
+    {event.prices.driver > 0 ? <CheckoutCoupon coupon={coupon} disabled={busy} /> : null}
     {amount > 0 && methods.length ? <CheckoutPayment methods={methods} provider={provider} onSelect={setProvider} busy={busy} /> : null}
-    {methods.length === 0 ? <Empty title="Payment unavailable" detail="This track has not enabled a payment method for driver admission yet." /> : null}
+    {amount > 0 && methods.length === 0 ? <Empty title="Payment unavailable" detail="This track has not enabled a payment method for driver admission yet." /> : null}
   </CheckoutCart>;
 }
 

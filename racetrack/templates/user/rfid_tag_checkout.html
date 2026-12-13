@@ -1,4 +1,6 @@
 {% extends "base.html" %}
+{% from 'user/_event_cart.html' import coupon_field with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='coupons.css') }}">{% endblock %}
 {% block content %}
 <div class="ui-page ui-page-medium">
   <header class="ui-page-header">
@@ -9,12 +11,14 @@
     <section class="card">
       <div class="ui-section-head"><div><h3>Order summary</h3><p>{{ items|length }} vehicle tag{% if items|length != 1 %}s{% endif %}</p></div></div>
       <div class="ui-list">{% for item in items %}<div class="ui-list-row"><div><strong>{{ item.car.car_year }} {{ item.car.make }} {{ item.car.model }}</strong><small>RFID vehicle tag</small></div><strong>{{ money(total_cents // items|length) }}</strong></div>{% endfor %}</div>
-      <div class="row-space ui-total-row"><strong>Total</strong><strong>{{ money(total_cents) }}</strong></div>
+      <div class="row-space ui-total-row"><strong>Total</strong><strong data-coupon-total>{{ money(total_cents) }}</strong></div>
+      <p data-coupon-saving hidden></p>
       <form method="post" class="stack-form ui-spaced-form">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        {% if total_cents > 0 and payment_methods %}<label>Payment provider<select name="payment_method">{% for value, label in payment_methods %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>{% endif %}
-        {% if total_cents > 0 and not payment_methods %}<div class="flash flash-warning">Enterprise store payments are temporarily unavailable. No order will be placed until a provider is configured.</div>{% endif %}
-        <div class="ui-actions"><button class="btn" {% if total_cents > 0 and not payment_methods %}disabled{% endif %}>{{ 'Place order' if total_cents == 0 else 'Continue to payment' }} <i class="bi bi-arrow-right" aria-hidden="true"></i></button></div>
+        {{ coupon_field("rfid", total_cents) }}
+        {% if total_cents > 0 and payment_methods %}<label data-coupon-payment>Payment provider<select name="payment_method">{% for value, label in payment_methods %}<option value="{{ value }}">{{ label }}</option>{% endfor %}</select></label>{% endif %}
+        {% if total_cents > 0 and not payment_methods %}<div class="flash flash-warning" data-payment-unavailable>Enterprise store payments are temporarily unavailable. No order will be placed until a provider is configured.</div>{% endif %}
+        <div class="ui-actions"><button class="btn" data-coupon-submit data-free-label="Place order" {% if total_cents > 0 and not payment_methods %}disabled{% endif %}>{{ 'Place order' if total_cents == 0 else 'Continue to payment' }} <i class="bi bi-arrow-right" aria-hidden="true"></i></button></div>
       </form>
     </section>
     <aside class="card">
@@ -24,3 +28,5 @@
   </div>
 </div>
 {% endblock %}
+
+{% block scripts %}{{ super() }}<script src="{{ url_for('static', filename='checkout-coupon.js') }}" defer></script>{% endblock %}

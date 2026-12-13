@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% from 'user/_event_cart.html' import event_item, payment_options, checkout_errors with context %}
-{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}">{% endblock %}
+{% from 'user/_event_cart.html' import event_item, payment_options, checkout_errors, coupon_field with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}"><link rel="stylesheet" href="{{ url_for('static', filename='coupons.css') }}">{% endblock %}
 {% block content %}
 {% set price = '$%.2f'|format(amount_cents / 100) if amount_cents else 'Free' %}
 <div class="driver-rental-page">
@@ -32,7 +32,13 @@
           </div>
         </section>
 
-        {{ payment_options(payment_choices, form.payment_method.data, amount_cents) }}
+        {{ coupon_field('driver', amount_cents, event.id) }}
+        {% if payment_choices %}
+          {{ payment_options(payment_choices, form.payment_method.data, amount_cents) }}
+        {% else %}
+          <input type="hidden" name="payment_method" value="other">
+          <p class="driver-rental-alert" data-payment-unavailable>Online payments aren’t configured for this track.</p>
+        {% endif %}
       </form>
       {% if not availability.unlimited %}
         <p class="driver-rental-note">{{ availability.remaining }} driver {{ 'spot' if availability.remaining == 1 else 'spots' }} left.</p>
@@ -40,9 +46,12 @@
     </div>
 
     <aside class="driver-rental-card driver-rental-total" aria-label="Order summary">
-      <div><span>Total</span><strong>{{ price }}</strong></div>
-      <button form="driver-ticket-checkout" type="submit" class="btn">{{ 'Confirm driver ticket' if not amount_cents else 'Continue to PayPal' if payment_choices|length == 1 and payment_choices[0][0] == 'paypal' else 'Continue to payment' }}</button>
+      <div><span>Total</span><strong data-coupon-total>{{ price }}</strong></div>
+      <p data-coupon-saving hidden></p>
+      <button form="driver-ticket-checkout" {% if not payment_choices %}disabled{% endif %} type="submit" class="btn" data-coupon-submit data-free-label="Confirm driver ticket">{{ 'Confirm driver ticket' if not amount_cents else 'Continue to PayPal' if payment_choices|length == 1 and payment_choices[0][0] == 'paypal' else 'Continue to payment' }}</button>
     </aside>
   </div>
 </div>
 {% endblock %}
+
+{% block scripts %}{{ super() }}<script src="{{ url_for('static', filename='checkout-coupon.js') }}" defer></script>{% endblock %}

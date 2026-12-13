@@ -42,3 +42,17 @@
     </div>
   {% endif %}
 {% endmacro %}
+
+{% macro coupon_field(kind, amount, entity=none) %}
+  {% if amount > 0 %}
+    <details class="checkout-coupon" data-coupon-url="{{ url_for('user.checkout_coupon_preview') }}" data-coupon-kind="{{ kind }}" data-coupon-id="{{ entity if entity else '' }}" data-coupon-subtotal="{{ amount }}">
+      <summary>Have a coupon code?</summary>
+      <div class="checkout-coupon-input">
+        <input name="coupon_code" placeholder="Coupon code" aria-label="Coupon code" maxlength="40" autocapitalize="characters" spellcheck="false" autocomplete="off">
+        <button class="btn btn-secondary" type="button" data-coupon-apply>Apply</button>
+      </div>
+      <input type="hidden" name="coupon_total_cents">
+      <p class="checkout-coupon-message" role="status" aria-live="polite" hidden></p>
+    </details>
+  {% endif %}
+{% endmacro %}

@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='coupons.css') }}">{% endblock %}
+{% block content %}
+<div class="coupon-dashboard">
+  <header class="settings-focused-header">
+    <a class="settings-back-link" href="{{ settings_url }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Settings</a>
+    <div>
+      <h2>Coupons</h2>
+      <p>{{ 'Manage discounts for RFID tag orders.' if enterprise else 'Manage discounts for this track’s checkouts.' }}</p>
+    </div>
+  </header>
+
+  <details class="card coupon-create"{% if submitted or not dashboard.coupons %} open{% endif %}>
+    <summary><i class="bi bi-plus-lg" aria-hidden="true"></i> Create coupon</summary>
+    <form class="stack-form" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="form-grid two-col">
+        <label>Coupon code<input name="code" value="{{ submitted.get('code', '') }}" placeholder="TRACKDAY20" minlength="3" maxlength="40" pattern="[A-Za-z0-9][A-Za-z0-9_\-]{2,39}" autocomplete="off" autocapitalize="characters" required></label>
+        <label>Percent off<input name="percent" value="{{ submitted.get('percent', '') }}" type="number" min="1" max="100" placeholder="20" required></label>
+      </div>
+      <fieldset class="coupon-products">
+        <legend>Applies to</legend>
+        {% for key, label in dashboard.products.items() %}
+          <label><input type="checkbox" name="products" value="{{ key }}"{% if key in submitted.get('products', []) or enterprise %} checked{% endif %}> {{ label }}</label>
+        {% endfor %}
+      </fieldset>
+      <div class="form-grid two-col">
+        {% if not enterprise %}
+          <label>Event
+            <select name="event_id">
+              <option value="">All events</option>
+              {% for event in dashboard.events %}
+                <option value="{{ event.id }}"{% if submitted.get('event_id') == event.id|string %} selected{% endif %}>{{ event.name }} · {{ event.date }}</option>
+              {% endfor %}
+            </select>
+          </label>
+        {% endif %}
+        <label>Last day to use<input name="expires_on" value="{{ submitted.get('expires_on', '') }}" type="date"></label>
+        <label>Total uses<input name="max_uses" type="number" min="1" max="1000000" placeholder="Unlimited" value="{{ submitted.get('max_uses', '') }}"></label>
+        <label>Uses per customer<input name="per_customer" type="number" min="1" max="1000000" placeholder="Unlimited" value="{{ submitted.get('per_customer', '') }}"></label>
+      </div>
+      <p class="hint">Each completed order counts as one use.</p>
+      <div><button class="btn" type="submit">Create coupon</button></div>
+    </form>
+  </details>
+
+  <section aria-label="Coupon usage" class="coupon-list">
+    {% for coupon in dashboard.coupons %}
+      <article class="card coupon-row">
+        <div>
+          <h3>{{ coupon.code }} <span>{{ coupon.percent }}% off</span></h3>
+          <p>{{ coupon.products|join(' · ') }}{% if coupon.event %} · {{ coupon.event }}{% endif %}</p>
+          {% if coupon.expires_on or coupon.per_customer %}<p>{% if coupon.expires_on %}Through <time datetime="{{ coupon.expires_on }}">{{ coupon.expires_on }}</time>{% endif %}{% if coupon.expires_on and coupon.per_customer %} · {% endif %}{% if coupon.per_customer %}{{ coupon.per_customer }} per customer{% endif %}</p>{% endif %}
+        </div>
+        <dl class="coupon-metrics">
+          <div><dt>Used</dt><dd>{{ coupon.used }}{% if coupon.max_uses %} / {{ coupon.max_uses }}{% endif %}</dd></div>
+          <div><dt>In checkout</dt><dd>{{ coupon.reserved }}</dd></div>
+          <div><dt>Discounts</dt><dd>${{ '%.2f'|format(coupon.discount_cents / 100) }}</dd></div>
+        </dl>
+        <div class="coupon-actions">
+          <span>{{ coupon.status }}</span>
+          {% if coupon.status == 'Active' %}
+            <details>
+              <summary>Revoke</summary>
+              <form action="{{ url_for(revoke_endpoint, coupon_id=coupon.id) }}" method="post">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="btn btn-secondary btn-sm">Confirm revoke</button>
+              </form>
+            </details>
+          {% endif %}
+        </div>
+      </article>
+    {% else %}
+      <div class="card coupon-empty"><p>No coupons yet.</p></div>
+    {% endfor %}
+  </section>
+</div>
+{% endblock %}

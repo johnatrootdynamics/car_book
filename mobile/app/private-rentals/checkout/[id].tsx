@@ -2,6 +2,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { type ReactNode, useCallback, useRef, useState } from 'react';
 import { StyleSheet, Text } from 'react-native';
 
+import { CheckoutCoupon, useCheckoutCoupon } from '@/components/CheckoutCoupon';
 import { cartPrice, CheckoutCart, CheckoutFooter, CheckoutItem, CheckoutNotice, CheckoutPayment, CheckoutVehicle } from '@/components/CheckoutCart';
 import { Button, Card, Empty, Loading, Screen, ui } from '@/components/ui';
 import { timeLabel } from '@/lib/format';
@@ -45,6 +46,7 @@ export default function PrivateRentalCheckoutScreen() {
   const [refresh, setRefresh] = useState(0);
   const action = useRef(false);
   const path = `/driver/private-rentals/slots/${slotId}`;
+  const coupon = useCheckoutCoupon(api, path, {}, checkout?.slot.price ?? 0);
   const driver = account?.type === 'user';
 
   useFocusEffect(useCallback(() => {
@@ -92,10 +94,10 @@ export default function PrivateRentalCheckoutScreen() {
   }
 
   async function startCheckout() {
-    if (!checkout) return;
+    if (!checkout || (!booking && !coupon.ready)) return;
     const result = await api<CheckoutResponse>(path, {
       method: 'POST',
-      body: JSON.stringify({ car_id: carId, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch, price_cents: Math.round(checkout.slot.price * 100) }),
+      body: JSON.stringify({ car_id: carId, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch, ...coupon.checkoutFields, price_cents: Math.round(checkout.slot.price * 100) }),
     });
     setBooking(result.booking);
     if (result.checkout_url) {
@@ -112,7 +114,7 @@ export default function PrivateRentalCheckoutScreen() {
   if (!checkout) return <Screen><Empty title="Couldn’t open this rental" detail={error} /><Button title="Try again" onPress={reload} /></Screen>;
 
   const { slot, cars, payment_methods: methods } = checkout;
-  const amount = booking?.amount ?? slot.price;
+  const amount = booking?.amount ?? coupon.total;
   const displayPrice = cartPrice(amount);
   const selectedCar = cars.find(car => car.id === carId);
   const selectedMethod = methods.find(method => method.provider === provider);
@@ -135,12 +137,12 @@ export default function PrivateRentalCheckoutScreen() {
     else if (amount === 0) payTitle = 'Book private day';
     else if (selectedMethod?.provider === 'paypal') payTitle = 'Pay with PayPal';
     footer = <CheckoutFooter total={displayPrice} error={error}>
-      <Button title={payTitle} disabled={busy || !selectedCar || !selectedMethod} onPress={() => run(startCheckout)} />
+      <Button title={payTitle} disabled={busy || !selectedCar || !coupon.ready || (amount > 0 && !selectedMethod)} onPress={() => run(startCheckout)} />
     </CheckoutFooter>;
   }
 
   return <CheckoutCart title={eventId ? 'Private day booked' : activeHold ? 'Payment pending' : 'Your cart'} footer={footer}>
-      <CheckoutItem name={slot.name} track={slot.track} date={slot.date} price={displayPrice}
+      <CheckoutItem name={slot.name} track={slot.track} date={slot.date} price={cartPrice(booking?.amount ?? slot.price)}
         details={`${timeLabel(slot.start_time)}–${timeLabel(slot.end_time)} · Up to ${slot.driver_limit} ${slot.driver_limit === 1 ? 'driver' : 'drivers'}`} />
       {eventId ? <>
         <Card style={styles.confirmation}>
@@ -160,8 +162,9 @@ export default function PrivateRentalCheckoutScreen() {
         <Button title="Refresh availability" onPress={reload} />
       </> : <>
         <CheckoutVehicle cars={cars} selectedId={carId} onSelect={setCarId} busy={busy} onAdd={() => router.push('/(tabs)/garage')} />
+        {slot.price > 0 ? <CheckoutCoupon coupon={coupon} disabled={busy} /> : null}
         {amount > 0 && methods.length ? <CheckoutPayment methods={methods} provider={provider} onSelect={setProvider} busy={busy} /> : null}
-        {cars.length > 0 && methods.length === 0 ? <Empty title="Online payment unavailable" detail="This track hasn’t set up payment for this rental." /> : null}
+        {amount > 0 && cars.length > 0 && methods.length === 0 ? <Empty title="Online payment unavailable" detail="This track hasn’t set up payment for this rental." /> : null}
         {slot.driver_limit > 1 ? <CheckoutNotice text="You can invite other drivers at no extra charge after booking." /> : null}
         {error ? <Button title="Refresh availability" tone="secondary" disabled={busy} onPress={reload} /> : null}
       </>}

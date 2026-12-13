@@ -50,6 +50,7 @@ from .models import (
     VendorAccount,
     db,
 )
+from .services.coupon_service import CouponError, coupon_dashboard, create_coupon, revoke_coupon
 from .services.admin_deletion import delete_record
 from .security import generate_random_password
 from .services.boldsign_service import list_templates
@@ -461,6 +462,42 @@ def review_community_report(report_id):
     db.session.commit()
     flash("Community report updated.", "success")
     return redirect(url_for("admin.community_reports", status="open"))
+
+
+@admin_bp.route("/settings/coupons", methods=["GET", "POST"])
+@login_required
+def coupons():
+    guard = require_admin()
+    if guard:
+        return guard
+    track_id = None
+    submitted = {}
+    if request.method == "POST":
+        submitted = request.form.to_dict()
+        submitted["products"] = request.form.getlist("products")
+        try:
+            create_coupon(track_id, submitted)
+        except CouponError as exc:
+            flash(str(exc), "error")
+        else:
+            flash("Coupon created.", "success")
+            return redirect(url_for("admin.coupons"))
+    return render_template(
+        "shared/coupons.html", dashboard=coupon_dashboard(track_id), submitted=submitted,
+        settings_url=url_for("admin.settings"), revoke_endpoint="admin.coupon_revoke",
+        enterprise=track_id is None,
+    )
+
+
+@admin_bp.post("/settings/coupons/<int:coupon_id>/revoke")
+@login_required
+def coupon_revoke(coupon_id):
+    guard = require_admin()
+    if guard:
+        return guard
+    revoke_coupon(None, coupon_id)
+    flash("Coupon revoked.", "success")
+    return redirect(url_for("admin.coupons"))
 
 
 @admin_bp.route("/settings")

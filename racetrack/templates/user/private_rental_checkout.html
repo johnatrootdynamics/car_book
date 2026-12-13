@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% from 'user/_event_cart.html' import event_item, payment_options with context %}
-{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}">{% endblock %}
+{% from 'user/_event_cart.html' import event_item, payment_options, coupon_field with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}"><link rel="stylesheet" href="{{ url_for('static', filename='coupons.css') }}">{% endblock %}
 {% block content %}
 {% set amount = booking.amount_cents if booking else slot.price_cents %}
 {% set price = money(amount) if amount else 'Free' %}
@@ -26,7 +26,7 @@
           <p class="driver-rental-note">Your rental time is held while payment is confirmed.</p>
         {% endif %}
       {% else %}
-        <form id="private-rental-cart" class="driver-rental-section driver-rental-cart-form" method="post" action="{{ url_for('user.private_rental_book', slot_id=slot.id) }}">
+        <form id="private-rental-cart" data-missing-vehicle="{{ 'false' if cars else 'true' }}" class="driver-rental-section driver-rental-cart-form" method="post" action="{{ url_for('user.private_rental_book', slot_id=slot.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="price_cents" value="{{ slot.price_cents }}">
           <section class="driver-rental-section">
@@ -46,10 +46,11 @@
               {% endif %}
             </div>
           </section>
+          {{ coupon_field('rental', amount, slot.id) }}
           {% if payment_choices %}
             {{ payment_options(payment_choices, none, amount) }}
           {% else %}
-            <p class="driver-rental-alert">This track hasn’t set up online payment for this rental.</p>
+            <p class="driver-rental-alert" data-payment-unavailable>This track hasn’t set up online payment for this rental.</p>
           {% endif %}
         </form>
         {% if slot.driver_limit > 1 %}<p class="driver-rental-note">You can invite other drivers at no extra charge after booking.</p>{% endif %}
@@ -57,7 +58,8 @@
     </div>
 
     <aside class="driver-rental-card driver-rental-total" aria-label="Order summary">
-      <div><span>Total</span><strong>{{ price }}</strong></div>
+      <div><span>Total</span><strong data-coupon-total>{{ price }}</strong></div>
+      <p data-coupon-saving hidden></p>
       {% if event_id %}
         <a class="btn" href="{{ url_for('user.event_detail', event_id=event_id) }}">View booked event</a>
         {% if slot.driver_limit > 1 %}<a class="btn btn-secondary" href="{{ url_for('user.private_rental_guests', event_id=event_id) }}">Invite drivers</a>{% endif %}
@@ -65,9 +67,11 @@
         {% if booking.provider_checkout_url %}<a class="btn" href="{{ booking.provider_checkout_url }}">Resume payment</a>{% endif %}
         <a class="btn btn-secondary" href="{{ url_for('user.private_rental_calendar', track_id=track.id, month=slot.slot_date.strftime('%Y-%m'), slot=slot.id) }}">Check payment status</a>
       {% else %}
-        <button form="private-rental-cart" type="submit" class="btn"{% if not can_checkout %} disabled{% endif %}>{{ 'Continue to payment' if amount else 'Book private day' }}</button>
+        <button form="private-rental-cart" type="submit" class="btn" data-coupon-submit data-free-label="Book private day"{% if not can_checkout %} disabled{% endif %}>{{ 'Continue to payment' if amount else 'Book private day' }}</button>
       {% endif %}
     </aside>
   </div>
 </div>
 {% endblock %}
+
+{% block scripts %}{{ super() }}<script src="{{ url_for('static', filename='checkout-coupon.js') }}" defer></script>{% endblock %}

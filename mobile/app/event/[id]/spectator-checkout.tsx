@@ -3,6 +3,7 @@ import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { CheckoutCoupon, useCheckoutCoupon } from '@/components/CheckoutCoupon';
 import { cartPrice, CheckoutCart, CheckoutChoice, CheckoutFooter, CheckoutItem, CheckoutNotice, CheckoutOptions, CheckoutPayment } from '@/components/CheckoutCart';
 import { Button, Card, Empty, Hero, Loading, Screen } from '@/components/ui';
 import { timeLabel } from '@/lib/format';
@@ -95,15 +96,18 @@ export default function SpectatorCheckoutScreen() {
   const selectedType = data?.ticket_types.find(item => item.id === ticketTypeId);
   const maxQuantity = selectedType?.max_per_order ?? 0;
   useEffect(() => { setQuantity(current => Math.max(1, Math.min(current, maxQuantity))); }, [maxQuantity]);
-  const total = useMemo(() => (selectedType?.price || 0) * quantity, [quantity, selectedType?.price]);
+  const subtotal = useMemo(() => (selectedType?.price || 0) * quantity, [quantity, selectedType?.price]);
+  const path = `/driver/events/${eventId}/spectator-checkout`;
+  const coupon = useCheckoutCoupon(api, path, { ticket_type_id: ticketTypeId, quantity }, subtotal);
+  const total = coupon.total;
 
   const purchase = async () => {
-    if (!ticketTypeId || !provider || !selectedType || quantity > maxQuantity) return;
+    if (!ticketTypeId || !coupon.ready || (total > 0 && !provider) || !selectedType || quantity > maxQuantity) return;
     setBusy(true); setError(''); setNotice('');
     try {
-      const result = await api<CheckoutResponse>(`/driver/events/${eventId}/spectator-checkout`, {
+      const result = await api<CheckoutResponse>(path, {
         method: 'POST',
-        body: JSON.stringify({ ticket_type_id: ticketTypeId, quantity, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch }),
+        body: JSON.stringify({ ticket_type_id: ticketTypeId, quantity, payment_method: provider, paypal_app_switch: supportsPayPalAppSwitch, ...coupon.checkoutFields }),
       });
       setOrder(result.order);
       if (result.completed) {
@@ -137,10 +141,10 @@ export default function SpectatorCheckoutScreen() {
     ? 'Confirm tickets' : provider === 'paypal' ? 'Pay with PayPal' : 'Continue to payment';
 
   return <CheckoutCart footer={<CheckoutFooter total={price} error={error}>
-    <Button title={payTitle} onPress={purchase} disabled={busy || !ticketTypeId || !provider || !methods.length || quantity > maxQuantity} />
+    <Button title={payTitle} onPress={purchase} disabled={busy || !ticketTypeId || !coupon.ready || (total > 0 && !provider) || quantity > maxQuantity} />
   </CheckoutFooter>}>
     {!router.canGoBack() ? <BackButton eventId={eventId} /> : null}
-    <CheckoutItem name={event.name} track={event.track} date={event.date} details={details} price={price}>
+    <CheckoutItem name={event.name} track={event.track} date={event.date} details={details} price={selectedType ? cartPrice(subtotal) : '—'}>
       {selectedType ? <View style={styles.quantityRow}>
         <CheckoutNotice text={`${cartPrice(selectedType.price)} per ticket`} />
         <View style={styles.quantity}>
@@ -157,8 +161,9 @@ export default function SpectatorCheckoutScreen() {
     </CheckoutOptions> : null}
     {!selectedType ? <Empty title="Spectator tickets unavailable" detail="No spectator admission is currently available for this event." /> : null}
     {notice ? <CheckoutNotice text={notice} /> : null}
+    {subtotal > 0 ? <CheckoutCoupon coupon={coupon} disabled={busy} /> : null}
     {total > 0 && methods.length ? <CheckoutPayment methods={methods} provider={provider} onSelect={setProvider} busy={busy} /> : null}
-    {selectedType && methods.length === 0 ? <Empty title="Payment unavailable" detail="This track has not enabled a payment method for spectator admission yet." /> : null}
+    {selectedType && total > 0 && methods.length === 0 ? <Empty title="Payment unavailable" detail="This track has not enabled a payment method for spectator admission yet." /> : null}
   </CheckoutCart>;
 }
 

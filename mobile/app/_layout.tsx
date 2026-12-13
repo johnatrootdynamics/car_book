@@ -39,6 +39,7 @@ export default function RootLayout() {
             <Stack.Screen name="staff/order/[kind]/[id]" options={{ title: 'Order details' }} />
             <Stack.Screen name="staff/hardware" options={{ title: 'Scanners & cameras' }} />
             <Stack.Screen name="staff/settings" options={{ title: 'Track settings' }} />
+            <Stack.Screen name="coupons" options={{ title: 'Coupons' }} />
             <Stack.Screen name="admin/rfid" options={{ title: 'RFID fulfillment' }} />
           </Stack>
         </ThemeProvider>

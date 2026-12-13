@@ -221,7 +221,7 @@ def paypal_capture_details(paypal_order):
     }
 
 
-def create_stripe_checkout_session(stripe_client, order, rows, success_url, cancel_url):
+def create_stripe_checkout_session(stripe_client, order, rows, success_url, cancel_url, *, api_key=None):
     line_items = []
     for row in rows:
         item = row["item"]
@@ -239,6 +239,7 @@ def create_stripe_checkout_session(stripe_client, order, rows, success_url, canc
         )
 
     session = stripe_client.checkout.Session.create(
+        api_key=api_key,
         mode="payment",
         expires_at=int(time()) + 1860,
         line_items=line_items,
@@ -250,7 +251,7 @@ def create_stripe_checkout_session(stripe_client, order, rows, success_url, canc
 
 
 def create_spectator_order_stripe_checkout_session(
-    stripe_client, order, success_url, cancel_url
+    stripe_client, order, success_url, cancel_url, *, api_key=None
 ):
     line_items = [
         {
@@ -266,6 +267,7 @@ def create_spectator_order_stripe_checkout_session(
         for item in order.items
     ]
     return stripe_client.checkout.Session.create(
+        api_key=api_key,
         mode="payment",
         expires_at=int(time()) + 1860,
         line_items=line_items,
@@ -279,9 +281,10 @@ def create_spectator_order_stripe_checkout_session(
     )
 
 
-def create_driver_stripe_checkout_session(stripe_client, driver_ticket_order, success_url, cancel_url):
+def create_driver_stripe_checkout_session(stripe_client, driver_ticket_order, success_url, cancel_url, *, api_key=None):
     event = driver_ticket_order.event
     session = stripe_client.checkout.Session.create(
+        api_key=api_key,
         mode="payment",
         expires_at=int(time()) + 1860,
         line_items=[
@@ -301,9 +304,10 @@ def create_driver_stripe_checkout_session(stripe_client, driver_ticket_order, su
     return session
 
 
-def create_rfid_stripe_checkout_session(stripe_client, order, success_url, cancel_url):
+def create_rfid_stripe_checkout_session(stripe_client, order, success_url, cancel_url, *, api_key=None):
     unit_price_cents = int(order.items[0].unit_price_cents or 0) if order.items else 0
     return stripe_client.checkout.Session.create(
+        api_key=api_key,
         mode="payment",
         expires_at=int(time()) + 1860,
         customer_email=order.buyer.email,

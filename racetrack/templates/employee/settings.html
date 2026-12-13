@@ -151,6 +151,11 @@
       <div><h3>Email Templates</h3><p>Customize purchase receipts and customer messages.</p></div>
       <i class="bi bi-chevron-right" aria-hidden="true"></i>
     </a>
+    <a class="settings-tool-card" href="{{ url_for('employee.coupons') }}">
+      <span><i class="bi bi-tag" aria-hidden="true"></i></span>
+      <div><h3>Coupons</h3><p>Create discount codes and see how they’re used.</p></div>
+      <i class="bi bi-chevron-right" aria-hidden="true"></i>
+    </a>
     <a class="settings-tool-card {% if settings_section == 'payments' %}active{% endif %}" href="{{ url_for('employee.settings', section='payments') }}">
       <span><i class="bi bi-credit-card" aria-hidden="true"></i></span>
       <div><h3>Payment Providers</h3><p>Configure checkout providers, credentials, and test mode.</p></div>

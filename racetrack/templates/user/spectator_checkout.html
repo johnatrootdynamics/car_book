@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% from 'user/_event_cart.html' import event_item, payment_options, checkout_errors with context %}
-{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}">{% endblock %}
+{% from 'user/_event_cart.html' import event_item, payment_options, checkout_errors, coupon_field with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}"><link rel="stylesheet" href="{{ url_for('static', filename='coupons.css') }}">{% endblock %}
 {% block content %}
 {% set signed_in = current_user.is_authenticated and current_user.account_type in ['user', 'vendor'] %}
 {% set price = money(subtotal_cents) if subtotal_cents else 'Free' %}
@@ -47,14 +47,23 @@
           <p class="driver-rental-note">We use your details to fulfill your order and share relevant information with the track. See our <a href="{{ url_for('auth.privacy') }}">Privacy Policy</a>.</p>
         </section>
 
-        {{ payment_options(form.payment_method.choices, form.payment_method.data, subtotal_cents) }}
+        {{ coupon_field('spectator', subtotal_cents) }}
+        {% if payment_choices %}
+          {{ payment_options(payment_choices, form.payment_method.data, subtotal_cents) }}
+        {% else %}
+          <input type="hidden" name="payment_method" value="other">
+          <p class="driver-rental-alert" data-payment-unavailable>Online payments aren’t configured for this track.</p>
+        {% endif %}
       </form>
     </div>
 
     <aside class="driver-rental-card driver-rental-total" aria-label="Order summary">
-      <div><span>Total</span><strong>{{ price }}</strong></div>
-      <button form="spectator-ticket-checkout" type="submit" class="btn">{{ 'Continue to payment' if subtotal_cents else 'Place order' }}</button>
+      <div><span>Total</span><strong data-coupon-total>{{ price }}</strong></div>
+      <p data-coupon-saving hidden></p>
+      <button form="spectator-ticket-checkout" {% if not payment_choices %}disabled{% endif %} type="submit" class="btn" data-coupon-submit data-free-label="Place order">{{ 'Continue to payment' if subtotal_cents else 'Place order' }}</button>
     </aside>
   </div>
 </div>
 {% endblock %}
+
+{% block scripts %}{{ super() }}<script src="{{ url_for('static', filename='checkout-coupon.js') }}" defer></script>{% endblock %}

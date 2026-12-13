@@ -64,12 +64,18 @@ from .services.capacity_service import (
     spectator_order_fits_capacity,
     ticket_availability,
 )
+from .services.coupon_service import (
+    CouponError, CouponLine, cancel_coupon_checkout, checkout_discount, coupon_quote,
+    guard_coupon_capture, release_coupon, reserve_coupon, retry_coupon_checkout,
+    save_coupon_checkout_url, use_coupon,
+)
 from .services.payment_service import (
     PayPalError,
     capture_paypal_order,
     create_paypal_order,
     create_driver_stripe_checkout_session,
     create_private_rental_stripe_checkout_session,
+    create_rfid_stripe_checkout_session,
     create_stripe_checkout_session,
     mark_driver_ticket_paid,
     mark_private_rental_paid,
@@ -263,6 +269,7 @@ def rfid_tag_cart_remove(item_id):
 def _mark_rfid_tag_order_paid(order, transaction_id=None):
     if order.total_cents > 0 and order.payment_method in {"stripe", "paypal"} and not transaction_id:
         raise ValueError("Paid enterprise store orders require a provider transaction ID.")
+    use_coupon("rfid", order)
     order.payment_status = "paid"
     order.provider_transaction_id = transaction_id
     order.paid_at = order.paid_at or datetime.utcnow()
@@ -341,6 +348,15 @@ def rfid_tag_checkout():
     total_cents = max(0, settings.price_cents or 0) * len(items)
     payment_choices = _rfid_payment_choices()
     if request.method == "POST":
+        try:
+            quote = checkout_discount(
+                None, [CouponLine("rfid", max(0, settings.price_cents or 0), len(items))],
+                request.form, current_user.email,
+            )
+        except CouponError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("user.rfid_tag_checkout"))
+        total_cents = quote.total_cents
         available_providers = {value for value, _label in payment_choices}
         payment_method = (request.form.get("payment_method") or "").lower()
         if total_cents > 0 and payment_method not in available_providers:
@@ -363,51 +379,55 @@ def rfid_tag_checkout():
         )
         db.session.add(order)
         db.session.flush()
+        reserve_coupon(quote, "rfid", order)
         for item in items:
             db.session.add(RfidTagOrderItem(order_id=order.id, car_id=item.car_id,
-                                            unit_price_cents=max(0, settings.price_cents or 0)))
+                                            unit_price_cents=quote.units[0]))
             db.session.delete(item)
-        db.session.commit()
         if total_cents <= 0:
             _mark_rfid_tag_order_paid(order)
             return redirect(url_for("user.rfid_tag_order", order_id=order.id))
         if payment_method == "paypal":
             if not credentials["public_key"] or not credentials["secret_key"]:
-                flash("PayPal payments are not configured yet. Your order was saved pending payment.", "error")
-                return redirect(url_for("user.rfid_tag_order", order_id=order.id))
+                db.session.rollback()
+                flash("PayPal payments are not configured yet.", "error")
+                return redirect(url_for("user.rfid_tag_checkout"))
             try:
                 paypal_order, approve_url = create_paypal_order(
                     credentials, order.total_cents, "CarBook UHF RFID vehicle tags", f"rfid:{order.id}",
                     url_for("user.rfid_tag_paypal_return", order_id=order.id, _external=True),
                     url_for("user.rfid_tag_order", order_id=order.id, _external=True), f"rfid-create-{order.id}")
                 order.provider_session_id = paypal_order["id"]
+                if quote.coupon:
+                    save_coupon_checkout_url("rfid", order, approve_url)
                 db.session.commit()
                 return redirect(approve_url)
             except PayPalError:
                 current_app.logger.exception("RFID tag PayPal checkout creation failed")
-                flash("PayPal could not start checkout. Your order was saved; please try again later.", "error")
-                return redirect(url_for("user.rfid_tag_order", order_id=order.id))
+                db.session.rollback()
+                flash("PayPal could not start checkout. Please try again.", "error")
+                return redirect(url_for("user.rfid_tag_checkout"))
         if not stripe or not credentials["secret_key"]:
-            flash("Online tag payments are not configured yet. Your order was saved pending payment.", "error")
-            return redirect(url_for("user.rfid_tag_order", order_id=order.id))
+            db.session.rollback()
+            flash("Online tag payments are not configured yet.", "error")
+            return redirect(url_for("user.rfid_tag_checkout"))
         try:
-            stripe.api_key = credentials["secret_key"]
-            checkout = stripe.checkout.Session.create(
-                mode="payment",
-                customer_email=current_user.email,
-                line_items=[{"price_data": {"currency": "usd", "unit_amount": max(0, settings.price_cents or 0),
-                             "product_data": {"name": "CarBook UHF RFID vehicle tag"}}, "quantity": len(items)}],
-                metadata={"rfid_tag_order_id": str(order.id)},
+            checkout = create_rfid_stripe_checkout_session(
+                stripe, order,
                 success_url=url_for("user.rfid_tag_payment_return", order_id=order.id, _external=True) + "?session_id={CHECKOUT_SESSION_ID}",
                 cancel_url=url_for("user.rfid_tag_order", order_id=order.id, _external=True),
+                api_key=credentials["secret_key"],
             )
             order.provider_session_id = checkout.id
+            if quote.coupon:
+                save_coupon_checkout_url("rfid", order, checkout.url)
             db.session.commit()
             return redirect(checkout.url, code=303)
         except Exception:
             current_app.logger.exception("RFID tag checkout creation failed")
-            flash("Stripe could not start checkout. Your order was saved; please try again later.", "error")
-            return redirect(url_for("user.rfid_tag_order", order_id=order.id))
+            db.session.rollback()
+            flash("Stripe could not start checkout. Please try again.", "error")
+            return redirect(url_for("user.rfid_tag_checkout"))
     return render_template(
         "user/rfid_tag_checkout.html",
         items=items,
@@ -434,6 +454,13 @@ def rfid_tag_order(order_id):
 def rfid_tag_order_pay(order_id):
     order = RfidTagOrder.query.filter_by(id=order_id, user_id=current_user.id).first_or_404()
     if order.payment_status == "paid":
+        return redirect(url_for("user.rfid_tag_order", order_id=order.id))
+    try:
+        resume_url = retry_coupon_checkout("rfid", order)
+        if resume_url:
+            return redirect(resume_url, code=303)
+    except CouponError as exc:
+        flash(str(exc), "error")
         return redirect(url_for("user.rfid_tag_order", order_id=order.id))
     payment_method = (request.form.get("payment_method") or order.payment_method or "stripe").lower()
     available_providers = {value for value, _label in _rfid_payment_choices()}
@@ -494,6 +521,7 @@ def rfid_tag_paypal_return(order_id):
         return redirect(url_for("user.rfid_tag_order", order_id=order.id))
     if order.payment_status != "paid":
         try:
+            guard_coupon_capture("rfid", order)
             captured = capture_paypal_order(
                 _enterprise_payment_credentials("paypal", mode=order.payment_mode),
                 paypal_order_id,
@@ -505,6 +533,8 @@ def rfid_tag_paypal_return(order_id):
                 raise PayPalError("PayPal capture did not match the RFID order.")
             _mark_rfid_tag_order_paid(order, details["transaction_id"])
             flash(f"Order {order.order_number} paid successfully.", "success")
+        except CouponError as exc:
+            flash(str(exc), "error")
         except (PayPalError, TypeError, KeyError):
             current_app.logger.exception("PayPal RFID capture failed for order %s", order.id)
             flash("PayPal is still processing this payment. Please try again shortly.", "error")
@@ -871,6 +901,7 @@ def _ensure_driver_event_waivers(event, user):
 def _finalize_driver_ticket_order(driver_ticket_order, transaction_id=None):
     if driver_ticket_order.payment_status != "paid":
         mark_driver_ticket_paid(driver_ticket_order, transaction_id=transaction_id)
+        use_coupon("driver", driver_ticket_order)
         needs_waiver_action, created_waiver_id = _create_driver_post_purchase_steps(driver_ticket_order)
         db.session.commit()
         _safe_send_email(send_driver_purchase_receipt, driver_ticket_order)
@@ -911,6 +942,7 @@ def _finalize_private_rental_booking(booking, transaction_id=None):
         raise ValueError("That private rental slot has already been booked.")
 
     mark_private_rental_paid(booking, transaction_id=transaction_id)
+    use_coupon("rental", booking)
     event = Event(
         track_id=slot.track_id,
         event_name=slot.name,
@@ -1025,6 +1057,7 @@ def _capture_private_rental_paypal(booking, paypal_order_id):
         db.session.commit()
         return None
     credentials = _paypal_credentials_for_order(private_rental_booking=booking)
+    guard_coupon_capture("rental", booking)
     captured = capture_paypal_order(
         credentials, paypal_order_id, f"private-rental-capture-{booking.id}"
     )
@@ -1043,6 +1076,7 @@ def _finalize_spectator_order(order, transaction_id=None):
             db.session.commit()
         return
     mark_order_paid(order, transaction_id=transaction_id)
+    use_coupon("spectator", order)
     for order_item in SpectatorOrderItem.query.filter_by(order_id=order.id).all():
         db.session.add(
             SpectatorTicketOrder(
@@ -1358,14 +1392,26 @@ def private_rental_book(slot_id):
         flash("Choose one of your vehicles before booking.", "error")
         return redirect(checkout_url)
 
-    payment_choices = _configured_payment_choices(slot.track, slot.price_cents)
+    try:
+        quote = checkout_discount(
+            slot.track_id, [CouponLine("rental", slot.price_cents)], request.form, current_user.email,
+        )
+    except CouponError as exc:
+        flash(str(exc), "error")
+        return redirect(checkout_url)
+    payment_choices = _configured_payment_choices(slot.track, quote.total_cents)
     allowed_providers = {value for value, _label in payment_choices}
     payment_method = (request.form.get("payment_method") or "").strip().lower()
-    if payment_method not in allowed_providers:
+    if quote.coupon and quote.total_cents == 0:
+        payment_method = "other"
+    if payment_method not in allowed_providers and not (quote.coupon and quote.total_cents == 0):
         flash("Choose an available payment method.", "error")
         return redirect(checkout_url)
     credentials = _payment_credentials(slot.track, payment_method)
-    booking = create_rental_hold(slot, current_user.id, car.id, payment_method, credentials["mode"])
+    booking = create_rental_hold(
+        slot, current_user.id, car.id, payment_method, credentials["mode"], amount_cents=quote.total_cents,
+    )
+    reserve_coupon(quote, "rental", booking)
 
     if booking.amount_cents <= 0:
         event = _finalize_private_rental_booking(booking)
@@ -1646,6 +1692,7 @@ def _event_detail_response(event_id):
         event=event,
         spectator_ticket_type=spectator_ticket_type,
         vendor_ticket_type=vendor_ticket_type,
+        is_vendor_account=is_vendor_account,
         is_driver_account=is_driver_account,
         driver_cars=driver_cars,
         has_driver_ticket=has_driver_ticket,
@@ -1986,6 +2033,71 @@ def spectator_cart_remove(item_id):
     return redirect(url_for("user.spectator_cart"))
 
 
+def _spectator_coupon_lines(items):
+    return [
+        CouponLine(
+            item.ticket_type.ticket_category if item.ticket_type else "spectator",
+            max(0, item.ticket_type.price_cents or 0) if item.ticket_type else 0,
+            item.quantity, item.event_id,
+        )
+        for item in items
+    ]
+
+
+@user_bp.post("/checkout/coupon")
+def checkout_coupon_preview():
+    body = request.get_json(silent=True) or {}
+    if not isinstance(body, dict):
+        abort(400)
+    kind = body.get("kind")
+    account_type = getattr(current_user, "account_type", None)
+    email = current_user.email if account_type in {"user", "vendor"} else body.get("email", "")
+    if not isinstance(email, str):
+        abort(400)
+    track_id = None
+    if kind == "spectator":
+        cart = _get_or_create_spectator_cart()
+        items = SpectatorCartItem.query.filter_by(cart_id=cart.id).all()
+        if not items or any(item.event.event_date < rental_today() for item in items):
+            return jsonify(error="The ticket cart is no longer available."), 400
+        track_id = items[0].event.track_id
+        lines = _spectator_coupon_lines(items)
+        if any(item.event.track_id != track_id for item in items):
+            return jsonify(error="Check out tickets for one track at a time."), 400
+        if any(line.product == "vendor" for line in lines) and account_type != "vendor":
+            abort(403)
+    else:
+        if account_type != "user":
+            abort(403)
+        if kind == "driver":
+            event = db.session.get(Event, body.get("id")) if type(body.get("id")) is int else None
+            if not event or event.event_type != "public" or event.event_date < rental_today():
+                abort(404)
+            track_id = event.track_id
+            lines = [CouponLine("driver", max(0, event.driver_price_cents or 0), event_id=event.id)]
+        elif kind == "rental":
+            slot = db.session.get(PrivateRentalSlot, body.get("id")) if type(body.get("id")) is int else None
+            if not slot or not slot.is_active or slot.slot_date < rental_today() or rental_day_is_unavailable(slot):
+                abort(404)
+            track_id = slot.track_id
+            lines = [CouponLine("rental", slot.price_cents)]
+        elif kind == "rfid":
+            cart = _get_or_create_spectator_cart()
+            count = RfidTagCartItem.query.filter_by(cart_id=cart.id).count()
+            settings = db.session.get(RfidTagSettings, 1)
+            lines = [CouponLine("rfid", max(0, settings.price_cents or 0) if settings else 0, count)]
+        else:
+            abort(404)
+
+    try:
+        quote = coupon_quote(track_id, lines, body.get("code", ""), email)
+        response = jsonify(quote.payload())
+    except CouponError as exc:
+        response = jsonify(error=str(exc)), 400
+    db.session.commit()
+    return response
+
+
 @user_bp.route("/spectator/checkout", methods=["GET", "POST"])
 def spectator_checkout():
     cart = _get_or_create_spectator_cart()
@@ -2028,13 +2140,13 @@ def spectator_checkout():
             return redirect(url_for("user.spectator_cart"))
         return redirect(url_for("auth.user_login", next=url_for("user.spectator_checkout")))
     payment_track = items[0].event.track
-    payment_choices = _configured_payment_choices(payment_track, subtotal_cents)
-    if not payment_choices:
-        flash("No payment methods are configured for this track yet.", "error")
+    if any(item.event.track_id != payment_track.id for item in items):
+        flash("Check out tickets for one track at a time.", "error")
         return redirect(url_for("user.spectator_cart"))
+    payment_choices = _configured_payment_choices(payment_track, subtotal_cents)
 
     form = SpectatorCheckoutForm()
-    form.payment_method.choices = payment_choices
+    form.payment_method.choices = payment_choices or [("other", "Coupon required")]
     account_type = getattr(current_user, "account_type", None) if current_user.is_authenticated else None
     if account_type in {"user", "vendor"} and request.method == "GET":
         form.full_name.data = (
@@ -2047,7 +2159,7 @@ def spectator_checkout():
         if account_type == "vendor":
             form.vendor_business_name.data = current_user.business_name
     if request.method == "GET":
-        form.payment_method.data = payment_choices[0][0]
+        form.payment_method.data = form.payment_method.choices[0][0]
 
     form_is_valid = form.validate_on_submit()
     vendor_business_name = (form.vendor_business_name.data or "").strip()
@@ -2056,8 +2168,6 @@ def spectator_checkout():
         form_is_valid = False
 
     if form_is_valid:
-        provider = form.payment_method.data
-        payment_credentials = _payment_credentials(payment_track, provider)
         user_id = current_user.id if account_type == "user" else None
         vendor_id = current_user.id if account_type == "vendor" else None
         buyer_name = form.full_name.data.strip()
@@ -2072,6 +2182,17 @@ def spectator_checkout():
             buyer_email = current_user.email
             buyer_phone = current_user.phone
             vendor_business_name = current_user.business_name
+
+        try:
+            quote = checkout_discount(
+                payment_track.id, _spectator_coupon_lines(items), request.form, buyer_email,
+            )
+        except CouponError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("user.spectator_checkout"))
+        subtotal_cents = quote.total_cents
+        provider = "other" if quote.coupon and subtotal_cents == 0 else form.payment_method.data
+        payment_credentials = _payment_credentials(payment_track, provider)
 
         order = SpectatorOrder(
             order_number=f"SP-{secrets.token_hex(4).upper()}",
@@ -2089,8 +2210,10 @@ def spectator_checkout():
         )
         db.session.add(order)
         db.session.flush()
-        for row in rows:
+        reserve_coupon(quote, "spectator", order)
+        for row, unit in zip(rows, quote.units):
             item = row["item"]
+            row["unit"] = unit
             for _ in range(item.quantity):
                 db.session.add(
                     SpectatorOrderItem(
@@ -2111,7 +2234,6 @@ def spectator_checkout():
         db.session.flush()
 
         if provider == "stripe" and subtotal_cents > 0 and stripe and payment_credentials["secret_key"] and payment_credentials["webhook_secret"]:
-            stripe.api_key = payment_credentials["secret_key"]
             success_url = url_for("user.spectator_order_success", order_id=order.id, _external=True)
             cancel_url = url_for("user.spectator_checkout", _external=True)
             checkout_session = create_stripe_checkout_session(
@@ -2120,6 +2242,7 @@ def spectator_checkout():
                 rows,
                 success_url=success_url,
                 cancel_url=cancel_url,
+                api_key=payment_credentials["secret_key"],
             )
             order.provider_session_id = checkout_session.id
             db.session.commit()
@@ -2167,6 +2290,7 @@ def spectator_checkout():
         order.payment_status = "paid"
         order.status = "recorded"
         mark_order_paid(order)
+        use_coupon("spectator", order)
         for row in rows:
             item = row["item"]
             db.session.add(
@@ -2199,6 +2323,7 @@ def spectator_checkout():
         form=form,
         rows=rows,
         subtotal_cents=subtotal_cents,
+        payment_choices=payment_choices,
         money=_money,
         cart_count=_cart_item_count(cart),
         has_vendor_tickets=has_vendor_tickets,
@@ -2289,6 +2414,7 @@ def stripe_webhook():
             target.payment_status = "failed"
             if hasattr(target, "status"):
                 target.status = "failed"
+            release_coupon("rfid" if rfid_order else "spectator" if order else "driver" if driver_ticket_order else "rental", target)
             target.failure_reason = (
                 "Stripe payment failed."
                 if event.get("type") == "checkout.session.async_payment_failed"
@@ -2382,6 +2508,7 @@ def spectator_paypal_return(order_id):
         return redirect(url_for("user.spectator_order_success", order_id=order.id))
     credentials = _paypal_credentials_for_order(spectator_order=order)
     try:
+        guard_coupon_capture("spectator", order)
         captured = capture_paypal_order(
             credentials,
             paypal_order_id,
@@ -2392,6 +2519,9 @@ def spectator_paypal_return(order_id):
             order.total_cents,
         )
         _finalize_spectator_order(order, transaction_id=transaction_id)
+    except CouponError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("user.spectator_checkout"))
     except (PayPalError, TypeError, KeyError):
         current_app.logger.exception("PayPal spectator capture failed for order %s", order.id)
         flash("PayPal is still processing this payment. Please check again shortly.", "error")
@@ -2429,6 +2559,7 @@ def driver_paypal_return(order_id):
             return redirect(url_for("user.dashboard"))
         credentials = _paypal_credentials_for_order(driver_ticket_order=order)
         try:
+            guard_coupon_capture("driver", order)
             captured = capture_paypal_order(
                 credentials,
                 paypal_order_id,
@@ -2439,6 +2570,9 @@ def driver_paypal_return(order_id):
                 order.amount_cents,
             )
             _finalize_driver_ticket_order(order, transaction_id=transaction_id)
+        except CouponError as exc:
+            flash(str(exc), "error")
+            return redirect(url_for("user.driver_event_checkout", event_id=order.event_id))
         except (PayPalError, TypeError, KeyError):
             current_app.logger.exception("PayPal driver capture failed for order %s", order.id)
             flash("PayPal is still processing this payment. Please check again shortly.", "error")
@@ -2474,6 +2608,9 @@ def private_rental_paypal_return(booking_id):
         if not _capture_private_rental_paypal(booking, paypal_order_id):
             flash(booking.failure_reason or "This rental has not been confirmed.", "error")
             return redirect(calendar_url)
+    except CouponError as exc:
+        flash(str(exc), "error")
+        return redirect(calendar_url)
     except (PayPalError, TypeError, KeyError, ValueError):
         db.session.rollback()
         current_app.logger.exception("PayPal private rental capture failed for booking %s", booking.id)
@@ -2584,6 +2721,10 @@ def paypal_webhook():
                     target.failure_reason = "Ticket capacity was reached before PayPal payment approval."
                     db.session.commit()
                     return "ok", 200
+            guard_coupon_capture(
+                "spectator" if spectator_order else "driver" if driver_ticket_order else "rfid",
+                spectator_order or driver_ticket_order or rfid_order,
+            )
             captured = capture_paypal_order(
                 credentials,
                 paypal_order_id,
@@ -2608,6 +2749,7 @@ def paypal_webhook():
             target = spectator_order or driver_ticket_order or private_rental_booking or rfid_order
             if target.payment_status != "paid":
                 target.payment_status = "failed"
+                release_coupon("spectator" if spectator_order else "driver" if driver_ticket_order else "rental" if private_rental_booking else "rfid", target)
                 if hasattr(target, "failure_reason"):
                     target.failure_reason = "PayPal declined the payment capture."
                 db.session.commit()
@@ -2652,6 +2794,8 @@ def paypal_webhook():
             )
         else:
             _mark_rfid_tag_order_paid(rfid_order, transaction_id=transaction_id)
+    except CouponError:
+        return "ok", 200
     except PayPalError:
         current_app.logger.exception("PayPal webhook processing failed for order %s", paypal_order_id)
         return "retry", 500
@@ -3624,18 +3768,15 @@ def driver_event_checkout(event_id):
 
     driver_amount_cents = max(0, event.driver_price_cents or 0)
     payment_choices = _configured_payment_choices(event.track, driver_amount_cents)
-    if not payment_choices:
-        flash("No payment methods are configured for this track yet.", "error")
-        return redirect(url_for("user.event_detail", event_id=event.id))
 
     form = DriverCheckoutForm()
     form.car_id.choices = [(car.id, f"{car.car_year} {car.make} {car.model}") for car in cars]
-    form.payment_method.choices = payment_choices
+    form.payment_method.choices = payment_choices or [("other", "Coupon required")]
     if request.method == "GET":
         form.full_name.data = f"{current_user.first_name} {current_user.last_name}".strip()
         form.email.data = current_user.email
         form.phone.data = current_user.phone
-        form.payment_method.data = payment_choices[0][0]
+        form.payment_method.data = form.payment_method.choices[0][0]
         saved_car_id = session.get(f"driver_checkout_car_{event.id}")
         form.car_id.data = saved_car_id if saved_car_id in {car.id for car in cars} else cars[0].id
 
@@ -3652,12 +3793,26 @@ def driver_event_checkout(event_id):
         if availability["sold_out"]:
             flash("The final driver ticket was just purchased. This event is now sold out for drivers.", "error")
             return redirect(url_for("user.event_detail", event_id=event.id))
-        payment_credentials = _payment_credentials(event.track, form.payment_method.data)
         stale_orders = DriverTicketOrder.query.filter_by(
             event_id=event.id,
             user_id=current_user.id,
             payment_status="pending",
         ).all()
+        try:
+            for stale_order in stale_orders:
+                cancel_coupon_checkout("driver", stale_order)
+            quote = checkout_discount(
+                event.track_id, [CouponLine("driver", driver_amount_cents, event_id=event.id)],
+                request.form, current_user.email,
+            )
+        except CouponError as exc:
+            db.session.rollback()
+            flash(str(exc), "error")
+            return redirect(url_for("user.driver_event_checkout", event_id=event.id))
+        driver_amount_cents = quote.total_cents
+        if quote.coupon and driver_amount_cents == 0:
+            form.payment_method.data = "other"
+        payment_credentials = _payment_credentials(event.track, form.payment_method.data)
         for stale_order in stale_orders:
             stale_order.payment_status = "canceled"
             stale_order.status = "canceled"
@@ -3666,7 +3821,7 @@ def driver_event_checkout(event_id):
             event_id=event.id,
             user_id=current_user.id,
             car_id=selected_car.id,
-            amount_cents=max(0, event.driver_price_cents or 0),
+            amount_cents=driver_amount_cents,
             payment_method=form.payment_method.data,
             payment_mode=payment_credentials["mode"],
             payment_status="pending",
@@ -3674,9 +3829,9 @@ def driver_event_checkout(event_id):
         )
         db.session.add(driver_ticket_order)
         db.session.flush()
+        reserve_coupon(quote, "driver", driver_ticket_order)
 
         if form.payment_method.data == "stripe" and driver_amount_cents > 0 and stripe and payment_credentials["secret_key"] and payment_credentials["webhook_secret"]:
-            stripe.api_key = payment_credentials["secret_key"]
             checkout_session = create_driver_stripe_checkout_session(
                 stripe,
                 driver_ticket_order,
@@ -3686,6 +3841,7 @@ def driver_event_checkout(event_id):
                     _external=True,
                 ),
                 cancel_url=url_for("user.driver_event_checkout", event_id=event.id, _external=True),
+                api_key=payment_credentials["secret_key"],
             )
             driver_ticket_order.provider_session_id = checkout_session.id
             db.session.commit()

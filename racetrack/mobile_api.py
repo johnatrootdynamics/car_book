@@ -95,6 +95,11 @@ from .services.email_service import (
     send_vendor_login_email,
 )
 from .services.order_service import load_order_rows, summarize_orders
+from .services.coupon_service import (
+    CouponError, CouponLine, cancel_coupon_checkout, checkout_discount, coupon_dashboard,
+    coupon_quote, create_coupon, guard_coupon_capture, reserve_coupon, revoke_coupon,
+    save_coupon_checkout_url, use_coupon,
+)
 from .services.payment_service import (
     PayPalError,
     capture_paypal_order,
@@ -216,6 +221,16 @@ def _checkout_serializer():
     return URLSafeTimedSerializer(
         current_app.config["SECRET_KEY"], salt="trackops-mobile-checkout-v1"
     )
+
+
+def _mobile_coupon_preview(track_id, lines, body, email):
+    try:
+        quote = coupon_quote(track_id, lines, body.get("coupon_code", ""), email)
+        response = jsonify({"coupon": quote.payload()})
+    except CouponError as exc:
+        response = _json_error(str(exc), 400, "invalid_coupon")
+    db.session.commit()
+    return response
 
 
 def _mobile_paypal_session(kind, order, credentials, checkout_token, paypal_order=None):
@@ -1287,6 +1302,7 @@ def _mark_mobile_rfid_order_paid(order, transaction_id=None):
         and not transaction_id
     ):
         raise ValueError("Paid RFID orders require a provider transaction ID.")
+    use_coupon("rfid", order)
     order.payment_status = "paid"
     if order.fulfillment_status == "cancelled":
         order.fulfillment_status = "pending"
@@ -2778,6 +2794,9 @@ def driver_rental_checkout_create(slot_id):
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
         return _json_error("Choose a vehicle and payment method.", 400, "invalid_checkout")
+    lines = [CouponLine("rental", slot.price_cents)]
+    if body.get("coupon_preview") is True:
+        return _mobile_coupon_preview(slot.track_id, lines, body, user.email)
     car_id = body.get("car_id")
     car = Car.query.filter_by(id=car_id, user_id=user.id).first() if type(car_id) is int else None
     if not car:
@@ -2785,13 +2804,22 @@ def driver_rental_checkout_create(slot_id):
     price_cents = body.get("price_cents")
     if type(price_cents) is not int or price_cents != slot.price_cents:
         return _json_error("The rental price changed. Refresh the checkout and try again.", 409, "price_changed")
-    provider = body.get("payment_method")
-    if not isinstance(provider, str) or provider not in dict(_configured_payment_choices(slot.track, slot.price_cents)):
+    try:
+        quote = checkout_discount(slot.track_id, lines, body, user.email)
+    except CouponError as exc:
+        return _json_error(str(exc), 400, "invalid_coupon")
+    provider = "other" if quote.coupon and quote.total_cents == 0 else body.get("payment_method")
+    if not isinstance(provider, str) or (quote.total_cents > 0 or not quote.coupon) and provider not in dict(
+        _configured_payment_choices(slot.track, quote.total_cents)
+    ):
         return _json_error("Choose an available payment method.", 400, "invalid_payment_method")
 
     try:
         credentials = _payment_credentials(slot.track, provider)
-        booking = create_rental_hold(slot, user.id, car.id, provider, credentials["mode"])
+        booking = create_rental_hold(
+            slot, user.id, car.id, provider, credentials["mode"], amount_cents=quote.total_cents,
+        )
+        reserve_coupon(quote, "rental", booking)
         if booking.amount_cents == 0:
             _finalize_private_rental_booking(booking)
             return _driver_rental_checkout_response(booking, 201)
@@ -2860,6 +2888,10 @@ def driver_rental_payment_return(booking_id, checkout_token=None, canceled=False
                         and checkout.amount_total == booking.amount_cents and checkout.payment_intent
                     ):
                         _finalize_private_rental_booking(booking, transaction_id=checkout.payment_intent)
+        except CouponError as exc:
+            booking.payment_status = booking.status = "failed"
+            booking.failure_reason = str(exc)
+            db.session.commit()
         except Exception:
             db.session.rollback()
             current_app.logger.exception("Could not confirm mobile rental payment for booking %s", booking_id)
@@ -3075,6 +3107,10 @@ def driver_event_checkout_create(event_id):
             "The final driver ticket was just purchased.", 409, "sold_out"
         )
 
+    lines = [CouponLine("driver", max(0, event.driver_price_cents or 0), event_id=event.id)]
+    if body.get("coupon_preview") is True:
+        return _mobile_coupon_preview(event.track_id, lines, body, user.email)
+
     try:
         car_id = int(body.get("car_id") or 0)
     except (TypeError, ValueError):
@@ -3083,21 +3119,25 @@ def driver_event_checkout_create(event_id):
     if not car:
         return _json_error("Choose a vehicle from your garage.", 400, "invalid_vehicle")
 
-    amount_cents = max(0, event.driver_price_cents or 0)
-    payment_choices = _configured_payment_choices(event.track, amount_cents)
-    available_providers = {provider for provider, _label in payment_choices}
-    payment_method = (body.get("payment_method") or "").strip().lower()
-    if payment_method not in available_providers:
-        return _json_error(
-            "Choose an available payment method.", 400, "invalid_payment_method"
-        )
-    credentials = _payment_credentials(event.track, payment_method)
-
     stale_orders = DriverTicketOrder.query.filter_by(
         event_id=event.id,
         user_id=user.id,
         payment_status="pending",
     ).all()
+    try:
+        for stale_order in stale_orders:
+            cancel_coupon_checkout("driver", stale_order)
+        quote = checkout_discount(event.track_id, lines, body, user.email)
+    except CouponError as exc:
+        db.session.rollback()
+        return _json_error(str(exc), 400, "invalid_coupon")
+    amount_cents = quote.total_cents
+    available_providers = dict(_configured_payment_choices(event.track, amount_cents))
+    payment_method = "other" if quote.coupon and amount_cents == 0 else (body.get("payment_method") or "").strip().lower()
+    if payment_method not in available_providers and not (quote.coupon and amount_cents == 0):
+        return _json_error("Choose an available payment method.", 400, "invalid_payment_method")
+    credentials = _payment_credentials(event.track, payment_method)
+
     for stale_order in stale_orders:
         stale_order.payment_status = "canceled"
         stale_order.status = "canceled"
@@ -3115,6 +3155,7 @@ def driver_event_checkout_create(event_id):
     )
     db.session.add(order)
     db.session.flush()
+    reserve_coupon(quote, "driver", order)
 
     if amount_cents <= 0:
         _finalize_driver_ticket_order(order)
@@ -3151,12 +3192,12 @@ def driver_event_checkout_create(event_id):
                     503,
                     "payment_provider_unavailable",
                 )
-            stripe.api_key = credentials["secret_key"]
             checkout = create_driver_stripe_checkout_session(
                 stripe,
                 order,
                 success_url=f"{success_url}&session_id={{CHECKOUT_SESSION_ID}}",
                 cancel_url=cancel_url,
+                api_key=credentials["secret_key"],
             )
             order.provider_session_id = checkout.id
             checkout_url = checkout.url
@@ -3287,6 +3328,7 @@ def driver_event_checkout_return(order_id, checkout_token=None):
             paypal_order_id = (request.args.get("token") or "").strip()
             if not paypal_order_id or paypal_order_id != order.provider_session_id:
                 raise ValueError("PayPal checkout session did not match the order.")
+            guard_coupon_capture("driver", order)
             captured = capture_paypal_order(
                 credentials,
                 paypal_order_id,
@@ -3298,6 +3340,11 @@ def driver_event_checkout_return(order_id, checkout_token=None):
             _finalize_driver_ticket_order(order, transaction_id=transaction_id)
         else:
             raise ValueError("Unsupported mobile payment provider.")
+    except CouponError as exc:
+        order.payment_status = order.status = "failed"
+        order.failure_reason = str(exc)
+        db.session.commit()
+        return redirect(_mobile_checkout_app_url(order, "failed"))
     except Exception:
         current_app.logger.exception(
             "Mobile driver checkout return could not be confirmed for order %s", order.id
@@ -3434,15 +3481,9 @@ def driver_spectator_checkout_create(event_id):
             "invalid_quantity",
         )
 
-    total_cents = max(0, int(ticket_type.price_cents or 0)) * quantity
-    payment_choices = _configured_payment_choices(event.track, total_cents)
-    available_providers = {provider for provider, _label in payment_choices}
-    payment_method = (body.get("payment_method") or "").strip().lower()
-    if payment_method not in available_providers:
-        return _json_error(
-            "Choose an available payment method.", 400, "invalid_payment_method"
-        )
-    credentials = _payment_credentials(event.track, payment_method)
+    lines = [CouponLine("spectator", max(0, int(ticket_type.price_cents or 0)), quantity, event.id)]
+    if body.get("coupon_preview") is True:
+        return _mobile_coupon_preview(event.track_id, lines, body, user.email)
 
     pending_orders = (
         SpectatorOrder.query.join(SpectatorOrderItem)
@@ -3453,6 +3494,20 @@ def driver_spectator_checkout_create(event_id):
         )
         .all()
     )
+    try:
+        for pending in pending_orders:
+            cancel_coupon_checkout("spectator", pending)
+        quote = checkout_discount(event.track_id, lines, body, user.email)
+    except CouponError as exc:
+        db.session.rollback()
+        return _json_error(str(exc), 400, "invalid_coupon")
+    total_cents = quote.total_cents
+    available_providers = dict(_configured_payment_choices(event.track, total_cents))
+    payment_method = "other" if quote.coupon and total_cents == 0 else (body.get("payment_method") or "").strip().lower()
+    if payment_method not in available_providers and not (quote.coupon and total_cents == 0):
+        return _json_error("Choose an available payment method.", 400, "invalid_payment_method")
+    credentials = _payment_credentials(event.track, payment_method)
+
     for pending in pending_orders:
         pending.payment_status = "canceled"
         pending.status = "canceled"
@@ -3472,6 +3527,7 @@ def driver_spectator_checkout_create(event_id):
     )
     db.session.add(order)
     db.session.flush()
+    reserve_coupon(quote, "spectator", order)
     for _index in range(quantity):
         db.session.add(
             SpectatorOrderItem(
@@ -3479,9 +3535,9 @@ def driver_spectator_checkout_create(event_id):
                 event_id=event.id,
                 ticket_type_name=ticket_type.name,
                 ticket_category="spectator",
-                unit_price_cents=max(0, int(ticket_type.price_cents or 0)),
+                unit_price_cents=quote.units[0],
                 quantity=1,
-                line_total_cents=max(0, int(ticket_type.price_cents or 0)),
+                line_total_cents=quote.units[0],
                 qr_code=generate_ticket_code(),
             )
         )
@@ -3522,12 +3578,12 @@ def driver_spectator_checkout_create(event_id):
                     503,
                     "payment_provider_unavailable",
                 )
-            stripe.api_key = credentials["secret_key"]
             checkout = create_spectator_order_stripe_checkout_session(
                 stripe,
                 order,
                 success_url=f"{success_url}&session_id={{CHECKOUT_SESSION_ID}}",
                 cancel_url=cancel_url,
+                api_key=credentials["secret_key"],
             )
             order.provider_session_id = checkout.id
             checkout_url = checkout.url
@@ -3672,6 +3728,7 @@ def driver_spectator_checkout_return(order_id, checkout_token=None):
             paypal_order_id = (request.args.get("token") or "").strip()
             if not paypal_order_id or paypal_order_id != order.provider_session_id:
                 raise ValueError("PayPal checkout session did not match the order.")
+            guard_coupon_capture("spectator", order)
             captured = capture_paypal_order(
                 credentials,
                 paypal_order_id,
@@ -3683,6 +3740,11 @@ def driver_spectator_checkout_return(order_id, checkout_token=None):
             _finalize_spectator_order(order, transaction_id=transaction_id)
         else:
             raise ValueError("Unsupported mobile payment provider.")
+    except CouponError as exc:
+        order.payment_status = order.status = "failed"
+        order.failure_reason = str(exc)
+        db.session.commit()
+        return redirect(_mobile_spectator_app_url(order, "failed"))
     except Exception:
         current_app.logger.exception(
             "Mobile spectator checkout return could not be confirmed for order %s",
@@ -3843,6 +3905,11 @@ def driver_rfid_order_create():
     if RfidTag.query.filter(RfidTag.car_id.in_(car_ids), RfidTag.status == "active").first():
         return _json_error("One of those vehicles already has an active tag.", 409, "tag_exists")
 
+    settings = db.session.get(RfidTagSettings, 1)
+    lines = [CouponLine("rfid", max(0, settings.price_cents or 0) if settings else 0, len(cars))]
+    if body.get("coupon_preview") is True:
+        return _mobile_coupon_preview(None, lines, body, user.email)
+
     pending_orders = (
         RfidTagOrder.query.join(RfidTagOrderItem)
         .filter(
@@ -3852,6 +3919,13 @@ def driver_rfid_order_create():
         )
         .all()
     )
+    try:
+        for pending in pending_orders:
+            cancel_coupon_checkout("rfid", pending)
+        quote = checkout_discount(None, lines, body, user.email)
+    except CouponError as exc:
+        db.session.rollback()
+        return _json_error(str(exc), 400, "invalid_coupon")
     for pending in pending_orders:
         pending.payment_status = "canceled"
         pending.fulfillment_status = "cancelled"
@@ -3882,9 +3956,8 @@ def driver_rfid_order_create():
         db.session.rollback()
         return _json_error("Enter a complete shipping address.", 400, "shipping_required")
 
-    settings = db.session.get(RfidTagSettings, 1) or RfidTagSettings(id=1, price_cents=0)
-    unit_price_cents = max(0, int(settings.price_cents or 0))
-    total_cents = unit_price_cents * len(cars)
+    unit_price_cents = quote.units[0]
+    total_cents = quote.total_cents
     choices = _rfid_payment_choices()
     available_providers = {provider for provider, _label in choices}
     payment_method = (body.get("payment_method") or "").strip().lower()
@@ -3913,6 +3986,7 @@ def driver_rfid_order_create():
     )
     db.session.add(order)
     db.session.flush()
+    reserve_coupon(quote, "rfid", order)
     car_by_id = {car.id: car for car in cars}
     for car_id in car_ids:
         if car_id in car_by_id:
@@ -3949,12 +4023,12 @@ def driver_rfid_order_create():
         if payment_method == "stripe":
             if not stripe or not credentials.get("secret_key") or not credentials.get("webhook_secret"):
                 raise ValueError("Stripe is not configured.")
-            stripe.api_key = credentials["secret_key"]
             checkout = create_rfid_stripe_checkout_session(
                 stripe,
                 order,
                 success_url=f"{success_url}&session_id={{CHECKOUT_SESSION_ID}}",
                 cancel_url=cancel_url,
+                api_key=credentials["secret_key"],
             )
             order.provider_session_id = checkout.id
             checkout_url = checkout.url
@@ -3986,6 +4060,8 @@ def driver_rfid_order_create():
             502,
             "checkout_start_failed",
         )
+    if quote.coupon:
+        save_coupon_checkout_url("rfid", order, checkout_url)
     db.session.commit()
     return jsonify(
         {
@@ -4056,6 +4132,7 @@ def driver_rfid_order_return(order_id, checkout_token=None):
             paypal_order_id = (request.args.get("token") or "").strip()
             if not paypal_order_id or paypal_order_id != order.provider_session_id:
                 raise ValueError("PayPal checkout session did not match the order.")
+            guard_coupon_capture("rfid", order)
             captured = capture_paypal_order(
                 credentials, paypal_order_id, f"mobile-rfid-capture-{order.id}"
             )
@@ -4066,6 +4143,11 @@ def driver_rfid_order_return(order_id, checkout_token=None):
         else:
             raise ValueError("Unsupported payment provider.")
         db.session.commit()
+    except CouponError:
+        order.payment_status = "failed"
+        order.fulfillment_status = "cancelled"
+        db.session.commit()
+        return redirect(_mobile_rfid_app_url(order, "failed"))
     except Exception:
         current_app.logger.exception(
             "Mobile RFID checkout return could not be confirmed for order %s", order.id
@@ -6346,6 +6428,39 @@ def _staff_settings_payload(employee):
             {"id": option.id, "name": option.name} for option in class_options
         ],
     }
+
+
+@mobile_api_bp.route("/settings/coupons", methods=["GET", "POST"])
+@mobile_login_required("employee", "admin")
+def mobile_coupons():
+    account = g.mobile_user
+    if account.account_type == "employee":
+        guard = _mobile_office_guard()
+        if guard:
+            return guard
+    track_id = account.track_id if account.account_type == "employee" else None
+    if request.method == "POST":
+        values = request.get_json(silent=True)
+        if not isinstance(values, dict):
+            return _json_error("Enter the coupon details.", 400, "invalid_coupon")
+        try:
+            create_coupon(track_id, values)
+        except CouponError as exc:
+            return _json_error(str(exc), 400, "invalid_coupon")
+    return jsonify(coupon_dashboard(track_id)), 201 if request.method == "POST" else 200
+
+
+@mobile_api_bp.post("/settings/coupons/<int:coupon_id>/revoke")
+@mobile_login_required("employee", "admin")
+def mobile_coupon_revoke(coupon_id):
+    account = g.mobile_user
+    if account.account_type == "employee":
+        guard = _mobile_office_guard()
+        if guard:
+            return guard
+    track_id = account.track_id if account.account_type == "employee" else None
+    revoke_coupon(track_id, coupon_id)
+    return jsonify(coupon_dashboard(track_id))
 
 
 @mobile_api_bp.get("/staff/settings")
