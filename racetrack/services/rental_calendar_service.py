@@ -8,7 +8,10 @@ from ..models import (
     Event, EventRegistration, PrivateRentalBooking, PrivateRentalDateChange, PrivateRentalDateOverride,
     PrivateRentalInvitation, PrivateRentalPolicy, PrivateRentalSlot, Track, User, db,
 )
-from .rental_service import RentalInviteError, _event_overlaps_window, active_bookings_by_slot, rental_month_context
+from .rental_service import (
+    MAX_RENTAL_BATCH_DAYS, RentalInviteError, _event_overlaps_window, active_bookings_by_slot,
+    rental_month_context, stage_rental_availability,
+)
 
 
 def rental_today():
@@ -66,13 +69,33 @@ def _day_slots(track_id, day):
     return PrivateRentalSlot.query.filter_by(track_id=track_id, slot_date=day).order_by(PrivateRentalSlot.id).all()
 
 
-def _terms_payload(source):
+def _model_terms(source):
+    return {name: getattr(source, name) for name in ("start_time", "end_time", "price_cents", "driver_limit")}
+
+
+def _session_payload(terms):
     return {
-        "start_time": source.start_time.strftime("%H:%M"),
-        "end_time": source.end_time.strftime("%H:%M"),
-        "price": f"{Decimal(source.price_cents) / 100:.2f}",
-        "driver_limit": source.driver_limit,
+        "start_time": terms["start_time"].strftime("%H:%M"), "end_time": terms["end_time"].strftime("%H:%M"),
+        "price": f"{Decimal(terms['price_cents']) / 100:.2f}", "driver_limit": terms["driver_limit"],
     }
+
+
+def _terms_payload(source):
+    return _session_payload(_model_terms(source))
+
+
+def _schedule_terms(sessions):
+    if not isinstance(sessions, list) or not 1 <= len(sessions) <= 12 or not all(isinstance(row, dict) for row in sessions):
+        raise RentalInviteError("Enter between 1 and 12 sessions per day.", "invalid_sessions", 400)
+    ordered = sorted(map(_terms, sessions), key=lambda row: row["start_time"])
+    if any(first["end_time"] > second["start_time"] for first, second in zip(ordered, ordered[1:])):
+        raise RentalInviteError("Session times must not overlap.", "rental_conflict", 400)
+    return ordered
+
+
+def _event_blocks_session(event, start, end):
+    return (event.event_type != "private" or not event.event_start_time or not event.event_end_time
+            or (event.event_start_time < end and event.event_end_time > start))
 
 
 def rental_policy_payload(track_id, month=None):
@@ -90,6 +113,7 @@ def rental_policy_payload(track_id, month=None):
         "enabled": bool(policy and policy.enabled),
         "booking_days": policy.booking_days if policy else 90,
         **_terms_payload(defaults),
+        "sessions": [_terms_payload(defaults), *(defaults.extra_sessions or [])],
         "overrides": {
             row.date.isoformat(): {"blocked": True} if row.blocked else {"blocked": False, **_terms_payload(row)}
             for row in overrides
@@ -104,49 +128,54 @@ def _refresh_locked(policy, today):
         PrivateRentalSlot.track_id == track_id, PrivateRentalSlot.slot_date >= today,
     ).order_by(PrivateRentalSlot.id).with_for_update().all()
     bookings = active_bookings_by_slot([slot.id for slot in slots], for_update=True)
-    open_days = {}
+    open_sessions = {}
     if policy.enabled:
-        occupied = {day for (day,) in db.session.query(Event.event_date).filter(
+        events_by_date = {}
+        events = Event.query.filter(
             Event.track_id == track_id, Event.event_date >= today, Event.event_date < end,
-        ).with_for_update(read=True).all()}
-        occupied.update(slot.slot_date for slot in slots if slot.id in bookings)
-        manual_by_date = {}
+        ).with_for_update(read=True).all()
+        for event in events:
+            events_by_date.setdefault(event.event_date, []).append(event)
+        conflicts_by_date = {}
         for slot in slots:
-            if slot.is_active and not slot.automatic:
-                manual_by_date.setdefault(slot.slot_date, []).append(slot)
+            if slot.id in bookings or (slot.is_active and not slot.automatic):
+                conflicts_by_date.setdefault(slot.slot_date, []).append(slot)
         overrides = {row.date: row for row in PrivateRentalDateOverride.query.filter(
             PrivateRentalDateOverride.track_id == track_id,
             PrivateRentalDateOverride.date >= today,
             PrivateRentalDateOverride.date < end,
         ).with_for_update(read=True).all()}
+        defaults = [_model_terms(policy), *map(_terms, policy.extra_sessions or [])]
         for offset in range(policy.booking_days):
             day = today + timedelta(days=offset)
             override = overrides.get(day)
-            if day in occupied or (override and override.blocked):
+            if override and override.blocked:
                 continue
-            terms = override or policy
-            if any(slot.start_time < terms.end_time and slot.end_time > terms.start_time
-                   for slot in manual_by_date.get(day, ())):
-                continue
-            open_days[day] = terms
+            for terms in [_model_terms(override)] if override else defaults:
+                start, stop = terms["start_time"], terms["end_time"]
+                if any(_event_blocks_session(event, start, stop) for event in events_by_date.get(day, ())):
+                    continue
+                if any(slot.start_time < stop and slot.end_time > start for slot in conflicts_by_date.get(day, ())):
+                    continue
+                open_sessions[day, start, stop] = terms
 
     exact = {(slot.slot_date, slot.start_time, slot.end_time): slot for slot in slots}
     keep = set()
-    for day, terms in open_days.items():
-        slot = exact.get((day, terms.start_time, terms.end_time))
+    for (day, start, stop), terms in open_sessions.items():
+        slot = exact.get((day, start, stop))
         if slot and not slot.automatic:
             continue
         if not slot:
             slot = PrivateRentalSlot(
-                track_id=track_id, slot_date=day, start_time=terms.start_time, end_time=terms.end_time,
+                track_id=track_id, slot_date=day, start_time=start, end_time=stop,
                 automatic=True,
             )
             db.session.add(slot)
         else:
             keep.add(slot.id)
         slot.is_active = True
-        slot.price_cents = terms.price_cents
-        slot.driver_limit = terms.driver_limit
+        slot.price_cents = terms["price_cents"]
+        slot.driver_limit = terms["driver_limit"]
     for slot in slots:
         if slot.automatic and slot.id not in keep and slot.id not in bookings:
             slot.is_active = False
@@ -165,7 +194,6 @@ def refresh_rental_calendar(track_id=None):
 
 
 def save_rental_policy(track_id, values, *, enabled):
-    terms = _terms(values)
     try:
         days = int(str(values.get("booking_days")))
     except (ValueError, TypeError):
@@ -174,15 +202,63 @@ def save_rental_policy(track_id, values, *, enabled):
         raise RentalInviteError("Choose a booking window from 1 to 365 days.", "invalid_window", 400)
     lock_rental_track(track_id)
     policy = _policy(track_id)
+    sessions = values.get("sessions", [values, *((policy.extra_sessions or []) if policy else [])])
+    primary, *extras = _schedule_terms(sessions)
     if not policy:
         policy = PrivateRentalPolicy(track_id=track_id)
         db.session.add(policy)
     policy.enabled = enabled
     policy.booking_days = days
-    for key, value in terms.items():
+    for key, value in primary.items():
         setattr(policy, key, value)
+    policy.extra_sessions = [_session_payload(terms) for terms in extras] or None
     _refresh_locked(policy, rental_today())
     db.session.commit()
+
+
+def save_rental_schedule(track_id, values, *, created_by_employee_id):
+    if not isinstance(values, dict):
+        raise RentalInviteError("Enter your private-day schedule.", "invalid_schedule", 400)
+    mode = values.get("mode")
+    if mode == "rolling":
+        save_rental_policy(track_id, {**values, "sessions": values.get("sessions")}, enabled=True)
+        return None
+    if mode != "dates":
+        raise RentalInviteError("Choose specific dates or a rolling window.", "invalid_schedule", 400)
+    raw_dates = values.get("dates")
+    if not isinstance(raw_dates, list) or not 1 <= len(raw_dates) <= MAX_RENTAL_BATCH_DAYS:
+        raise RentalInviteError(f"Select 1 to {MAX_RENTAL_BATCH_DAYS} dates.", "invalid_dates", 400)
+    dates = sorted({rental_date(value) for value in raw_dates})
+    sessions = _schedule_terms(values.get("sessions"))
+    lock_rental_track(track_id)
+    policy = _policy(track_id)
+    if policy and policy.enabled:
+        _refresh_locked(policy, rental_today())
+    public_days = {day for (day,) in db.session.query(Event.event_date).filter(
+        Event.track_id == track_id, Event.event_date.in_(dates), Event.event_type != "private",
+    ).with_for_update(read=True).all()}
+    blocked_days = {day for (day,) in db.session.query(PrivateRentalDateOverride.date).filter(
+        PrivateRentalDateOverride.track_id == track_id, PrivateRentalDateOverride.date.in_(dates),
+        PrivateRentalDateOverride.blocked.is_(True),
+    ).with_for_update(read=True).all()} if policy and policy.enabled else set()
+    eligible = [day for day in dates if day not in public_days and day not in blocked_days]
+    added = 0
+    skipped = []
+    for terms in sessions:
+        created, conflicts = stage_rental_availability(
+            track_id, eligible, name="Private track rental", created_by_employee_id=created_by_employee_id, **terms,
+        )
+        added += len(created)
+        for day in dates:
+            reason = conflicts.get(day)
+            if day in public_days:
+                reason = ("event_conflict", "A public event is scheduled.")
+            elif day in blocked_days:
+                reason = ("blocked", "The date is blocked.")
+            if reason:
+                skipped.append({"date": day.isoformat(), **_session_payload(terms), "message": reason[1]})
+    db.session.commit()
+    return {"added": added, "skipped": skipped, "first_date": dates[0].isoformat()}
 
 
 def save_rental_override(track_id, day, action, values):
@@ -227,13 +303,15 @@ def rental_day_is_unavailable(slot, booking=None):
     events = Event.query.filter_by(track_id=slot.track_id, event_date=slot.slot_date)
     if booking and booking.event_id:
         events = events.filter(Event.id != booking.event_id)
-    day_slots = _day_slots(slot.track_id, slot.slot_date)
     if booking and not slot.automatic:
         # A manual checkout already in progress keeps its original time window.
-        events = events.filter(_event_overlaps_window(slot.start_time, slot.end_time))
-        day_slots = [item for item in day_slots if item.start_time < slot.end_time and item.end_time > slot.start_time]
-    if events.first():
+        blocked = events.filter(_event_overlaps_window(slot.start_time, slot.end_time)).first() is not None
+    else:
+        blocked = any(_event_blocks_session(event, slot.start_time, slot.end_time) for event in events)
+    if blocked:
         return True
+    day_slots = [item for item in _day_slots(slot.track_id, slot.slot_date)
+                 if item.start_time < slot.end_time and item.end_time > slot.start_time]
     bookings = active_bookings_by_slot([item.id for item in day_slots])
     if booking:
         return any(item.id != booking.id for item in bookings.values())
@@ -252,16 +330,28 @@ def customer_rental_slots(slots, bookings):
     if not automatic_tracks:
         return slots
     days = {slot.slot_date for slot in slots if slot.track_id in automatic_tracks}
-    closed = set(db.session.query(Event.track_id, Event.event_date).filter(
-        Event.track_id.in_(automatic_tracks), Event.event_date.in_(days),
-    ).all())
-    closed.update(db.session.query(PrivateRentalDateOverride.track_id, PrivateRentalDateOverride.date).filter(
+    closed = set(db.session.query(PrivateRentalDateOverride.track_id, PrivateRentalDateOverride.date).filter(
         PrivateRentalDateOverride.track_id.in_(automatic_tracks), PrivateRentalDateOverride.date.in_(days),
         PrivateRentalDateOverride.blocked.is_(True),
     ).all())
-    closed.update((slot.track_id, slot.slot_date) for slot in slots if slot.id in bookings)
-    return [slot for slot in slots if slot.id in bookings or slot.track_id not in automatic_tracks
-            or (slot.track_id, slot.slot_date) not in closed]
+    events_by_day = {}
+    for event in Event.query.filter(Event.track_id.in_(automatic_tracks), Event.event_date.in_(days)):
+        events_by_day.setdefault((event.track_id, event.event_date), []).append(event)
+    held_by_day = {}
+    for booking in bookings.values():
+        held = booking.slot
+        held_by_day.setdefault((held.track_id, held.slot_date), []).append(held)
+    visible = []
+    for slot in slots:
+        key = (slot.track_id, slot.slot_date)
+        if slot.id in bookings or slot.track_id not in automatic_tracks:
+            visible.append(slot)
+        elif (key not in closed and not any(_event_blocks_session(event, slot.start_time, slot.end_time)
+                                             for event in events_by_day.get(key, ()))
+              and not any(held.start_time < slot.end_time and held.end_time > slot.start_time
+                          for held in held_by_day.get(key, ()))):
+            visible.append(slot)
+    return visible
 
 
 def prepare_public_event_date(track_id, day):

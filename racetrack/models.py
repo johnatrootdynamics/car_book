@@ -445,6 +445,7 @@ class PrivateRentalPolicy(db.Model):
     end_time = db.Column(db.Time, nullable=False)
     price_cents = db.Column(db.Integer, nullable=False)
     driver_limit = db.Column(db.Integer, nullable=False)
+    extra_sessions = db.Column(db.JSON, nullable=True)
 
 
 class PrivateRentalDateOverride(db.Model):

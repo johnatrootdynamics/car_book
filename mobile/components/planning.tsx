@@ -14,6 +14,8 @@ export function NativeDateTimeField({
   onChange,
   optional = false,
   minimumDate,
+  maximumDate,
+  minuteInterval = 30,
 }: {
   label: string;
   value: Date | null;
@@ -21,6 +23,8 @@ export function NativeDateTimeField({
   onChange: (value: Date | null) => void;
   optional?: boolean;
   minimumDate?: Date;
+  maximumDate?: Date;
+  minuteInterval?: 1 | 30;
 }) {
   const [open, setOpen] = useState(false);
   const selected = value || defaultValue(mode, minimumDate);
@@ -35,12 +39,12 @@ export function NativeDateTimeField({
       <Text style={styles.chevron}>›</Text>
     </Pressable>
     {optional && value ? <Pressable onPress={() => onChange(null)} style={styles.clearButton}><Text style={styles.clearText}>Clear time</Text></Pressable> : null}
-    {open && Platform.OS !== 'ios' ? <DateTimePicker themeVariant="dark" value={selected} mode={mode} minuteInterval={mode === 'time' ? 30 : undefined} minimumDate={minimumDate} onValueChange={update} onDismiss={() => setOpen(false)} /> : null}
+    {open && Platform.OS !== 'ios' ? <DateTimePicker themeVariant="dark" value={selected} mode={mode} minuteInterval={mode === 'time' ? minuteInterval : undefined} minimumDate={minimumDate} maximumDate={maximumDate} onValueChange={update} onDismiss={() => setOpen(false)} /> : null}
     {Platform.OS === 'ios' ? <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
       <Pressable style={styles.modalShade} onPress={() => setOpen(false)}>
         <Pressable style={styles.modalCard} onPress={event => event.stopPropagation()}>
           <View style={styles.modalHead}><Text style={styles.modalTitle}>{label}</Text><Pressable onPress={() => setOpen(false)}><Text style={styles.done}>Done</Text></Pressable></View>
-          <DateTimePicker themeVariant="dark" value={selected} mode={mode} display={mode === 'date' ? 'inline' : 'spinner'} minuteInterval={mode === 'time' ? 30 : undefined} minimumDate={minimumDate} accentColor={palette.accent} onValueChange={update} onDismiss={() => setOpen(false)} />
+          <DateTimePicker themeVariant="dark" value={selected} mode={mode} display={mode === 'date' ? 'inline' : 'spinner'} minuteInterval={mode === 'time' ? minuteInterval : undefined} minimumDate={minimumDate} maximumDate={maximumDate} accentColor={palette.accent} onValueChange={update} onDismiss={() => setOpen(false)} />
           <Button title="Use this selection" onPress={() => setOpen(false)} />
         </Pressable>
       </Pressable>

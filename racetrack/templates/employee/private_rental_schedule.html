@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='rental-planning.css', v='20261213-schedule') }}">{% endblock %}
+{% block content %}
+<div class="rental-admin-page rental-wizard">
+  <header class="rental-page-header">
+    <div>
+      <a class="rental-back-link" href="{{ url_for('employee.private_rentals', month=month, day=selected) }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> Availability calendar</a>
+      <h2>Set private day availability</h2>
+    </div>
+  </header>
+
+  {% if result %}
+    <section class="card rental-planning-card rental-wizard-card">
+      <h3>{{ result.added }} {{ 'opening added' if result.added == 1 else 'openings added' }}</h3>
+      <details>
+        <summary>{{ result.skipped|length }} {{ 'opening' if result.skipped|length == 1 else 'openings' }} skipped</summary>
+        <ul>
+          {% for session in result.skipped[:20] %}
+            <li><time datetime="{{ session.date }}">{{ session.date }}</time> · {{ session.start_time }}–{{ session.end_time }} · {{ session.message }}</li>
+          {% endfor %}
+        </ul>
+        {% if result.skipped|length > 20 %}<p>Showing the first 20 skipped openings.</p>{% endif %}
+      </details>
+      <a class="btn" href="{{ url_for('employee.private_rentals', month=result.first_date[:7], day=result.first_date) }}">View calendar</a>
+    </section>
+  {% else %}
+    <form class="card rental-planning-card rental-wizard-card" method="post" data-rental-wizard
+      data-mode="{{ mode }}" data-today="{{ today.isoformat() }}" data-last-day="{{ last_day.isoformat() }}"
+      data-selected="{{ selected }}" data-policy='{{ policy|tojson }}' data-draft='{{ draft|tojson }}' novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="schedule">
+      <p class="rental-wizard-progress" data-progress aria-live="polite">Step 1 of 4</p>
+      <section class="form-grid" data-rental-step>
+        <h3>Choose dates</h3>
+        <div class="rental-date-modes">
+          <label><input type="radio" name="schedule-mode" value="dates" {% if mode == 'dates' %}checked{% endif %}> Specific dates</label>
+          <label><input type="radio" name="schedule-mode" value="rolling" {% if mode == 'rolling' %}checked{% endif %}> Rolling availability</label>
+        </div>
+        <div data-date-ranges>
+          <div class="form-grid" data-date-fields></div>
+          <button class="btn btn-secondary btn-sm" type="button" data-add-range>Add another date or range</button>
+        </div>
+        <div class="form-grid" data-rolling-days {% if mode != 'rolling' %}hidden{% endif %}>
+          <label>Days available in advance <input type="number" name="booking_days" min="1" max="365" value="{{ policy.booking_days }}" required></label>
+          <small>New dates open automatically as the window moves forward.</small>
+        </div>
+        <template data-date-template>
+          <div class="rental-date-range">
+            <label>First date <input type="date" data-range-start min="{{ today.isoformat() }}" max="{{ last_day.isoformat() }}" required></label>
+            <label>Last date (optional) <input type="date" data-range-end min="{{ today.isoformat() }}" max="{{ last_day.isoformat() }}"></label>
+            <button class="btn btn-secondary btn-sm" type="button" data-remove-range>Remove</button>
+          </div>
+        </template>
+      </section>
+      <section class="form-grid" data-rental-step hidden>
+        <h3>How many sessions per day?</h3>
+        <label>Sessions per day <input type="number" name="session_count" min="1" max="12" value="1" required></label>
+      </section>
+      <section class="form-grid" data-rental-step hidden>
+        <h3>Enter session times</h3>
+        <div class="form-grid" data-session-times></div>
+        <template data-time-template>
+          <fieldset class="rental-wizard-fields">
+            <legend></legend>
+            <label>Start time <input type="time" data-session-start required></label>
+            <label>End time <input type="time" data-session-end required></label>
+          </fieldset>
+        </template>
+      </section>
+      <section class="form-grid" data-rental-step hidden>
+        <h3>Set prices</h3>
+        <div class="form-grid" data-session-prices></div>
+        <template data-price-template>
+          <fieldset class="rental-wizard-fields">
+            <legend></legend>
+            <label>Price (USD) <input type="number" data-session-price min="0" max="10000000" step="0.01" required></label>
+            <label>Driver limit <input type="number" data-session-limit min="1" max="500" required></label>
+          </fieldset>
+        </template>
+      </section>
+      <p class="rental-wizard-error" role="alert" data-wizard-error {% if not error %}hidden{% endif %}>{{ error or '' }}</p>
+      <div class="rental-rule-actions" data-wizard-actions>
+        <button class="btn btn-secondary" type="button" data-wizard-back hidden>Back</button>
+        <button class="btn" type="submit" data-wizard-next>Continue</button>
+      </div>
+      <noscript><p>Enable JavaScript to use the scheduling wizard.</p></noscript>
+    </form>
+    {% if policy.enabled and mode == 'rolling' %}
+      <form class="rental-disable-automatic" method="post" action="{{ url_for('employee.private_rental_automatic', month=month, day=selected) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% for name in ['booking_days', 'start_time', 'end_time', 'price', 'driver_limit'] %}<input type="hidden" name="{{ name }}" value="{{ policy[name] }}">{% endfor %}
+        <button class="btn btn-secondary" type="submit" onclick="return confirm('Turn off automatic availability?')">Turn off automatic availability</button>
+      </form>
+    {% endif %}
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='rental-planning.js', v='20261213-schedule') }}" defer></script>{% endblock %}

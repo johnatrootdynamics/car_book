@@ -1,6 +1,7 @@
 """Exercise mobile rental scheduling, discovery, and checkout."""
 
 from datetime import datetime, time, timedelta
+import json
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -607,45 +608,79 @@ class MobilePrivateRentalsTest(unittest.TestCase):
             db.session.commit()
 
         origin = "https://localhost"
-        path = f"/employee/private-rentals?month={start:%Y-%m}"
+        path = f"/employee/private-rentals/schedule?month={start:%Y-%m}&day={start.isoformat()}"
         with self.client.session_transaction(base_url=origin) as session:
             session.update(self.staff_web_session)
         page = self.client.get(path, base_url=origin)
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"Last date (optional)", page.data)
-        settings = {
-            "csrf_token": PageMarkup(page.get_data(as_text=True)).csrf_token,
-            "name": "Web range", "slot_date": start.isoformat(), "slot_end_date": end.isoformat(),
-            "start_time": "09:00", "end_time": "17:00", "price": "175.50", "driver_limit": "12",
-        }
+        csrf_token = PageMarkup(page.get_data(as_text=True)).csrf_token
+        dates = [(start + timedelta(days=offset)).isoformat() for offset in range((end - start).days + 1)]
+        sessions = [
+            {"start_time": "09:00", "end_time": "12:00", "price": "175.50", "driver_limit": "12"},
+            {"start_time": "12:00", "end_time": "17:00", "price": "287.50", "driver_limit": "18"},
+        ]
+        schedule = {"mode": "dates", "dates": dates, "sessions": sessions}
 
         def publish(**changes):
-            return self.client.post(path, base_url=origin, headers={"Referer": origin + path},
-                                    data={**settings, **changes})
+            return self.client.post(path, base_url=origin, headers={"Referer": origin + path}, data={
+                "csrf_token": csrf_token, "schedule": json.dumps({**schedule, **changes}),
+            })
 
-        reversed_range = publish(slot_end_date=(start - timedelta(days=1)).isoformat())
-        self.assertIn(b"The last date must be on or after the first date.", reversed_range.data)
-        oversized = publish(slot_end_date=(start + timedelta(days=366)).isoformat())
-        self.assertIn(b"Choose up to 366 dates at a time.", oversized.data)
-        with self.app.app_context():
-            self.assertEqual(PrivateRentalSlot.query.filter_by(name="Web range").count(), 0)
+        invalid = publish(sessions=[sessions[0], {**sessions[1], "start_time": "11:00"}])
+        self.assertIn(b"Session times must not overlap.", invalid.data)
+        self.assertIn(b"Select 1 to 366 dates.", publish(dates=dates * 100).data)
 
         created = publish()
         self.assertEqual(created.status_code, 200)
-        self.assertIn(b"Published availability for 3 dates.", created.data)
-        self.assertIn(b"1 date skipped", created.data)
-        self.assertIn(b"That time overlaps All-day race.", created.data)
-        self.assertIn(b"All dates in this range were skipped.", publish().data)
+        self.assertIn(b"6 openings added", created.data)
+        self.assertIn(b"2 openings skipped", created.data)
+        self.assertIn(b"A public event is scheduled.", created.data)
+        self.assertIn(b"0 openings added", publish().data)
         with self.app.app_context():
-            slots = PrivateRentalSlot.query.filter_by(name="Web range").order_by(PrivateRentalSlot.slot_date).all()
-            self.assertEqual([slot.slot_date for slot in slots], [start, boundary + timedelta(days=1), end])
-            self.assertTrue(all((slot.price_cents, slot.driver_limit) == (17550, 12) for slot in slots))
+            slots = PrivateRentalSlot.query.filter(PrivateRentalSlot.slot_date.between(start, end)).order_by(
+                PrivateRentalSlot.slot_date, PrivateRentalSlot.start_time,
+            ).all()
+            self.assertEqual([(slot.slot_date, slot.start_time, slot.price_cents, slot.driver_limit) for slot in slots], [
+                (day, time(hour), price, drivers)
+                for day in (start, boundary + timedelta(days=1), end)
+                for hour, price, drivers in ((9, 17550, 12), (12, 28750, 18))
+            ])
 
-        single = publish(name="Web single day", slot_date=(end + timedelta(days=1)).isoformat(), slot_end_date="")
+        single = publish(dates=[(end + timedelta(days=1)).isoformat()], sessions=sessions[:1])
         self.assertEqual(single.status_code, 302)
+        self.assertIn((end + timedelta(days=1)).isoformat(), single.location)
+
+    @patch("racetrack.user_routes._safe_send_email")
+    def test_rolling_schedule_keeps_the_second_session_bookable(self, send_email):
+        today = self.today + timedelta(days=90)
+        scheduled_event = today + timedelta(days=1)
         with self.app.app_context():
-            self.assertEqual(PrivateRentalSlot.query.filter_by(name="Web single day").one().slot_date,
-                             end + timedelta(days=1))
+            db.session.add(Event(track_id=self.track_id, event_name="Public race", event_date=scheduled_event))
+            db.session.commit()
+        body = {"mode": "rolling", "booking_days": 2, "sessions": [
+            {"start_time": "09:00", "end_time": "12:00", "price": "0", "driver_limit": 10},
+            {"start_time": "12:00", "end_time": "16:00", "price": "0", "driver_limit": 15},
+        ]}
+        route = self.staff_route + f"/schedule?month={today:%Y-%m}"
+        self.assertEqual(self.client.post(route, headers=self.driver_headers, json=body).status_code, 403)
+        with patch("racetrack.services.rental_calendar_service.rental_today", return_value=today):
+            configured = self.client.post(route, headers=self.staff_headers, json=body)
+            self.assertEqual(configured.status_code, 200, configured.json)
+            slots = configured.json["slots"]
+            self.assertEqual([(row["date"], row["start_time"], row["driver_limit"]) for row in slots],
+                             [(today.isoformat(), "09:00", 10), (today.isoformat(), "12:00", 15)])
+            morning = self.client.post(f"{self.checkout}/slots/{slots[0]['id']}", headers=self.driver_headers,
+                                       json={"car_id": self.car_ids[0], "price_cents": 0, "payment_method": "other"})
+            self.assertEqual(morning.status_code, 201, morning.json)
+            afternoon_rentals = self.client.get(f"{self.route}/private-rentals", headers=self.other_headers)
+            available = [row["id"] for row in afternoon_rentals.json["rentals"] if row["date"] == today.isoformat()]
+            self.assertEqual(available, [slots[1]["id"]])
+            afternoon = self.client.post(f"{self.checkout}/slots/{slots[1]['id']}", headers=self.other_headers,
+                                         json={"car_id": self.car_ids[1], "price_cents": 0, "payment_method": "other"})
+            self.assertEqual(afternoon.status_code, 201, afternoon.json)
+            self.assertNotEqual(morning.json["booking"]["event_id"], afternoon.json["booking"]["event_id"])
+        self.assertEqual(send_email.call_count, 2)
 
     @patch("racetrack.user_routes._safe_send_email")
     def test_free_rental_confirms_once_and_only_accepts_owned_vehicles(self, send_email):

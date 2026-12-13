@@ -116,6 +116,7 @@ from .services.run_service import expire_stale_track_states
 from .services.rental_calendar_service import (
     customer_rental_slots, lock_rental_track, office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date,
     rental_day_is_unavailable, rental_policy_payload, reschedule_private_day, save_rental_override, save_rental_policy,
+    save_rental_schedule,
 )
 from .services.rental_operations_service import (
     can_refund_rental, notify_private_day_move, refund_private_day, rental_refund_payload,
@@ -4754,6 +4755,7 @@ def _rental_slot_payload(slot, booking=None):
     status = "booked" if booking and booking.status == "confirmed" else "held" if booking else "open"
     return {
         **_rental_slot_details(slot),
+        "automatic": slot.automatic,
         "status": status,
         "booking": (
             {
@@ -4825,6 +4827,7 @@ def _staff_rental_payload(raw_month=None):
                 "id": event.id,
                 "name": event.event_name,
                 "date": event.event_date.isoformat(),
+                "type": event.event_type,
                 "start_time": _time_value(event.event_start_time),
                 "end_time": _time_value(event.event_end_time),
             }
@@ -4857,6 +4860,27 @@ def staff_rental_automatic():
     except RentalInviteError as error:
         return _json_error(str(error), error.status, error.code)
     return jsonify(_staff_rental_payload(request.args.get("month")))
+
+
+@mobile_api_bp.post("/staff/private-rentals/schedule")
+@mobile_login_required("employee")
+def staff_rental_schedule():
+    guard = _mobile_office_guard()
+    if guard:
+        return guard
+    try:
+        result = save_rental_schedule(
+            g.mobile_user.track_id, request.get_json(silent=True), created_by_employee_id=g.mobile_user.id,
+        )
+    except RentalInviteError as error:
+        return _json_error(str(error), error.status, error.code)
+    except (IntegrityError, OperationalError) as error:
+        db.session.rollback()
+        if isinstance(error, OperationalError) and (not error.orig.args or error.orig.args[0] not in (1205, 1213)):
+            raise
+        return _json_error("The calendar changed. Try saving again.", 409, "rental_calendar_changed")
+    month = result["first_date"][:7] if result else request.args.get("month")
+    return jsonify({**_staff_rental_payload(month), "result": result})
 
 
 @mobile_api_bp.put("/staff/private-rentals/override")

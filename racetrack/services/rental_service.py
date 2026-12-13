@@ -208,6 +208,17 @@ def publish_rental_availability(
     track_id, dates, *, name, start_time, end_time, price_cents, driver_limit, created_by_employee_id,
 ):
     Track.query.filter_by(id=track_id).with_for_update().one()
+    created_dates, conflicts = stage_rental_availability(
+        track_id, dates, name=name, start_time=start_time, end_time=end_time, price_cents=price_cents,
+        driver_limit=driver_limit, created_by_employee_id=created_by_employee_id,
+    )
+    db.session.commit()
+    return created_dates, conflicts
+
+
+def stage_rental_availability(
+    track_id, dates, *, name, start_time, end_time, price_cents, driver_limit, created_by_employee_id,
+):
     conflicts = rental_availability_conflicts(track_id, dates, start_time, end_time)
     created_dates = [day for day in dates if day not in conflicts]
     db.session.add_all([
@@ -217,7 +228,6 @@ def publish_rental_availability(
         )
         for day in created_dates
     ])
-    db.session.commit()
     return created_dates, conflicts
 
 
