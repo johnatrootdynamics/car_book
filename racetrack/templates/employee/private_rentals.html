@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='rental-planning.css') }}">{% endblock %}
 {% block content %}
 <div class="rental-admin-page">
   <header class="rental-page-header">
@@ -10,8 +11,23 @@
     <a class="btn btn-secondary" href="{{ url_for('employee.events_index', month=calendar.month_value) }}"><i class="bi bi-calendar-event" aria-hidden="true"></i> Events calendar</a>
   </header>
 
+  <section class="card rental-planning-card">
+    <h3>Automatic private days</h3>
+    <form method="post" action="{{ url_for('employee.private_rental_automatic', month=calendar.month_value) }}" class="form-grid" data-rental-policy-form data-today="{{ today.isoformat() }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label class="rental-checkbox"><input type="checkbox" name="enabled" value="yes" {% if rental_policy.enabled %}checked{% endif %}> Automatically open private days</label>
+      <label>Days available in advance <input type="number" name="booking_days" min="1" max="365" value="{{ rental_policy.booking_days }}" required></label>
+      {% with terms=rental_policy %}{% include "employee/_rental_calendar_terms.html" %}{% endwith %}
+      <p>Public events, booked days, and dates you block stay closed.</p>
+      <div class="rental-rule-actions">
+        <button class="btn btn-secondary" type="button" data-rental-preview>Preview open dates</button>
+        <button class="btn" type="submit">Save availability defaults</button>
+      </div>
+    </form>
+  </section>
+
   <div class="rental-admin-layout">
-    <section class="card rental-calendar-card">
+    <section class="card rental-calendar-card rental-office-calendar">
       <div class="rental-calendar-toolbar">
         <div><span>Track availability</span><h3>{{ calendar.label }}</h3></div>
         <nav aria-label="Rental calendar months">
@@ -20,24 +36,40 @@
           <a href="{{ url_for('employee.private_rentals', month=calendar.next_value) }}" aria-label="Next month"><i class="bi bi-chevron-right"></i></a>
         </nav>
       </div>
+      <p role="status" data-rental-preview-message hidden></p>
       <div class="rental-calendar-legend" aria-label="Calendar legend">
         <span><i class="is-available"></i> Available</span>
         <span><i class="is-held"></i> Checkout hold</span>
         <span><i class="is-booked"></i> Booked</span>
+        <span><i class="is-booked"></i> Event or blocked</span>
       </div>
       <div class="rental-calendar" role="grid" aria-label="{{ calendar.label }} private rental availability">
         {% for weekday in ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] %}<div class="rental-weekday" role="columnheader">{{ weekday }}</div>{% endfor %}
         {% for week in calendar.weeks %}
           {% for day in week %}
-            <div class="rental-calendar-day {% if day.month != calendar.first.month %}outside-month{% endif %} {% if day == today %}is-today{% endif %}" role="gridcell">
-              <time datetime="{{ day }}">{{ day.day }}</time>
+            {% set day_event = events_by_date.get(day) %}
+            {% set day_override = rental_policy.overrides.get(day.isoformat()) %}
+            {% set activity = namespace(reserved=false) %}
+            {% for slot in slots_by_date.get(day, []) %}{% if bookings_by_slot.get(slot.id) %}{% set activity.reserved = true %}{% endif %}{% endfor %}
+            <div class="rental-calendar-day {% if day.month != calendar.first.month %}outside-month{% endif %} {% if day == today %}is-today{% endif %} {% if day.isoformat() == selected_day %}is-selected{% endif %}" role="gridcell" data-rental-preview-day="{{ day.isoformat() }}" data-rental-preview-closed="{{ 'true' if day_event or activity.reserved or (day_override and day_override.blocked) else 'false' }}">
+              {% if rental_policy.enabled and day >= today %}
+                <a href="{{ url_for('employee.private_rentals', month=calendar.month_value, day=day.isoformat(), _anchor='rental-day-settings') }}" aria-label="{{ day.strftime('%B %-d, %Y') }}" {% if day.isoformat() == selected_day %}aria-current="date"{% endif %}>{{ day.day }}</a>
+              {% else %}
+                <time datetime="{{ day }}">{{ day.day }}</time>
+              {% endif %}
               <div class="rental-day-slots">
+                {% if day_event and day_event.event_type == 'public' %}<span class="rental-slot-pill is-booked"><small>Public event</small></span>{% endif %}
+                {% if day_override and day_override.blocked %}<span class="rental-slot-pill is-booked"><small>Blocked</small></span>{% endif %}
                 {% for slot in slots_by_date.get(day, []) %}
                   {% set booking = bookings_by_slot.get(slot.id) %}
-                  <span class="rental-slot-pill {% if booking and booking.status == 'confirmed' %}is-booked{% elif booking %}is-held{% else %}is-available{% endif %}" title="{{ slot.name }} · {{ money(slot.price_cents) }} · up to {{ slot.driver_limit }} drivers">
+                  {% if booking and booking.status == 'confirmed' %}
+                  <a class="rental-slot-pill is-booked" href="{{ url_for('employee.private_rental_manage_booking', booking_id=booking.id) }}"><small>Manage booking</small></a>
+                  {% else %}
+                  <span class="rental-slot-pill {{ 'is-held' if booking else 'is-available' }}" title="{{ slot.name }} · {{ money(slot.price_cents) }} · up to {{ slot.driver_limit }} drivers">
                     <strong>{{ slot.start_time.strftime('%-I:%M %p') }}</strong>
-                    <small>{% if booking and booking.status == 'confirmed' %}Booked{% elif booking %}Held{% else %}{{ money(slot.price_cents) }}{% endif %}</small>
+                    <small>{% if booking %}Held{% else %}{{ money(slot.price_cents) }}{% endif %}</small>
                   </span>
+                  {% endif %}
                 {% endfor %}
               </div>
             </div>
@@ -45,6 +77,25 @@
         {% endfor %}
       </div>
     </section>
+
+    {% if rental_policy.enabled %}
+    <section class="card rental-planning-card" id="rental-day-settings">
+      <h3>Change or block a date</h3>
+      {% set selected_override = rental_policy.overrides.get(selected_day) %}
+      <form class="form-grid" method="post" action="{{ url_for('employee.private_rental_override', month=calendar.month_value) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Date <input type="date" name="date" value="{{ selected_day }}" min="{{ today.isoformat() }}" required></label>
+        {% with terms=selected_override if selected_override and not selected_override.blocked else rental_policy %}
+          {% include "employee/_rental_calendar_terms.html" %}
+        {% endwith %}
+        <div class="rental-rule-actions">
+          <button class="btn" type="submit" name="action" value="custom">Save date override</button>
+          <button class="btn btn-secondary" type="submit" name="action" value="block" formnovalidate>Block date</button>
+          <button class="btn btn-secondary" type="submit" name="action" value="reset" formnovalidate>Use defaults</button>
+        </div>
+      </form>
+    </section>
+    {% endif %}
 
     <aside class="card rental-slot-form-card">
       <div class="rental-form-heading"><span>New availability</span><h3>Add rental availability</h3></div>
@@ -99,7 +150,9 @@
               {% else %}<strong>Available</strong><span>Visible to drivers</span>{% endif %}
             </div>
             <span class="rental-status {% if booking and booking.status == 'confirmed' %}is-booked{% elif booking %}is-held{% else %}is-available{% endif %}">{% if booking and booking.status == 'confirmed' %}Booked{% elif booking %}Held{% else %}Open{% endif %}</span>
-            {% if not booking %}
+            {% if booking and booking.status == 'confirmed' %}
+              <a class="btn btn-secondary btn-sm" href="{{ url_for('employee.private_rental_manage_booking', booking_id=booking.id) }}">Manage booking</a>
+            {% elif not booking %}
               <form method="post" action="{{ url_for('employee.private_rental_slot_remove', slot_id=slot.id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button class="rental-remove-btn" type="submit" onclick="return confirm('Remove this rental slot?')" aria-label="Remove {{ slot.name }}"><i class="bi bi-trash3"></i></button>
@@ -114,3 +167,4 @@
   </section>
 </div>
 {% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='rental-planning.js') }}" defer></script>{% endblock %}

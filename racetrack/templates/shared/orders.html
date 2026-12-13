@@ -46,7 +46,7 @@
         <label>Status
           <select name="status">
             <option value="">All statuses</option>
-            {% for value, label in [('paid','Paid'),('pending','Pending'),('failed','Failed'),('canceled','Canceled'),('unverified','Unverified')] %}
+            {% for value, label in [('paid','Paid'),('refunded','Refunded'),('pending','Pending'),('failed','Failed'),('canceled','Canceled'),('unverified','Unverified')] %}
               <option value="{{ value }}" {% if selected_status == value %}selected{% endif %}>{{ label }}</option>
             {% endfor %}
           </select>

@@ -3,6 +3,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { NativeDateTimeField } from '@/components/planning';
+import { RentalPolicyEditor, type RentalPolicy } from '@/components/RentalPolicyEditor';
 import { Button, Card, Empty, Field, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { calendarDateRange, calendarDays, dateFromValue, dateValue, shiftMonth } from '@/lib/calendar';
 import { eventDate, money } from '@/lib/format';
@@ -18,6 +19,7 @@ type CalendarEvent = { id: number; name: string; date: string; start_time?: stri
 type Rentals = {
   month: { value: string; label: string; previous: string; next: string };
   today: string; max_batch_days: number; slots: RentalSlot[]; upcoming: RentalSlot[]; events: CalendarEvent[];
+  policy?: RentalPolicy;
 };
 type SkippedDate = { date: string; message: string };
 type BatchResult = Rentals & { created_dates: string[]; skipped: SkippedDate[] };
@@ -43,6 +45,7 @@ export default function RentalAvailabilityScreen() {
   const [endTime, setEndTime] = useState(timeFromValue('17:00'));
   const [price, setPrice] = useState('2500.00');
   const [driverLimit, setDriverLimit] = useState('20');
+  const [policyEditor, setPolicyEditor] = useState<'automatic' | 'override' | null>(null);
 
   useFocusEffect(useCallback(() => {
     if (account?.type !== 'employee' || account.role !== 'office_staff') return;
@@ -146,11 +149,40 @@ export default function RentalAvailabilityScreen() {
     finally { setBusy(false); }
   } }]);
 
+  const savePolicy = async (values: Record<string, unknown>) => {
+    if (!policyEditor || busy) return;
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const result = await api<Rentals>(`/staff/private-rentals/${policyEditor}?month=${month}`, {
+        method: 'PUT', body: JSON.stringify(values),
+      });
+      setData(result);
+      setMonth(result.month.value);
+      if (policyEditor === 'override' && typeof values.date === 'string') setSelectedDate(values.date);
+      setPolicyEditor(null);
+      setNotice('Private day availability updated.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to save availability.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return <Screen>
     <BackButton onPress={goBack} />
     <Hero eyebrow="Office staff" title="Private day availability" subtitle="Choose dates and publish private track rental hours." />
     {notice && !multiple ? <Notice tone="success" text={notice} /> : null}
     {error ? <Notice tone="error" text={error} /> : null}
+    {data.policy && !policyEditor ? <Button
+      title={data.policy.enabled ? 'Automatic availability settings' : 'Set up automatic availability'}
+      tone="secondary" onPress={() => setPolicyEditor('automatic')}
+    /> : null}
+    {data.policy && policyEditor === 'automatic' ? <RentalPolicyEditor
+      mode={policyEditor} today={data.today} day={selectedValue}
+      policy={data.policy} busy={busy} onSave={savePolicy} onClose={() => setPolicyEditor(null)}
+    /> : null}
 
     <Card style={styles.calendarCard}>
       <View style={styles.calendarHead}>
@@ -193,7 +225,7 @@ export default function RentalAvailabilityScreen() {
         return <Pressable
           key={day.value}
           accessibilityRole="button"
-          accessibilityLabel={rangeStart ? `${eventDate(day.value)}, range start` : eventDate(day.value)}
+          accessibilityLabel={rangeStart ? `${eventDate(day.value)}, range start` : data.policy?.overrides[day.value]?.blocked ? `${eventDate(day.value)}, blocked` : eventDate(day.value)}
           accessibilityState={{ selected, disabled }}
           disabled={disabled}
           onPress={() => selectDay(day.value)}
@@ -202,7 +234,7 @@ export default function RentalAvailabilityScreen() {
           <View style={[styles.dayBadge, selected && styles.selectedDay, rangeStart && styles.rangeStart]}>
             <Text style={[styles.dayNumber, selected && !rangeStart && styles.selectedDayText]}>{day.day}</Text>
           </View>
-          <View style={styles.daySignals}>{slots.slice(0, 3).map(slot => <View key={slot.id} style={[styles.signal, { backgroundColor: statusColor(slot.status) }]} />)}{events.length ? <View style={[styles.signal, { backgroundColor: palette.accent }]} /> : null}</View>
+          <View style={styles.daySignals}>{slots.slice(0, 3).map(slot => <View key={slot.id} style={[styles.signal, { backgroundColor: statusColor(slot.status) }]} />)}{events.length ? <View style={[styles.signal, { backgroundColor: palette.accent }]} /> : null}{data.policy?.overrides[day.value]?.blocked ? <View style={[styles.signal, { backgroundColor: palette.red }]} /> : null}</View>
         </Pressable>;
       })}</View>
     </Card>
@@ -210,9 +242,14 @@ export default function RentalAvailabilityScreen() {
     {!multiple ? <Card style={styles.selectedCard}>
       <View style={ui.between}><View><Text style={styles.kicker}>SELECTED DATE</Text><Text style={styles.selectedTitle}>{eventDate(selectedValue)}</Text></View><Text style={styles.selectedCount}>{selectedSlots.length + selectedEvents.length}</Text></View>
       {selectedEvents.map(event => <View key={`event-${event.id}`} style={styles.dateItem}><View style={[styles.dateMark, { backgroundColor: palette.navy }]} /><View style={{ flex: 1 }}><Text style={styles.itemTitle}>{event.name}</Text><Text style={ui.body}>{timeRange(event.start_time, event.end_time)} · Existing event</Text></View></View>)}
-      {selectedSlots.map(slot => <View key={`slot-${slot.id}`} style={styles.dateItem}><View style={[styles.dateMark, { backgroundColor: statusColor(slot.status) }]} /><View style={{ flex: 1 }}><Text style={styles.itemTitle}>{slot.name}</Text><Text style={ui.body}>{clockLabel(slot.start_time)}–{clockLabel(slot.end_time)} · {money(slot.price)}</Text></View><Status value={slot.status} /></View>)}
+      {selectedSlots.map(slot => <View key={`slot-${slot.id}`} style={styles.dateItem}><View style={[styles.dateMark, { backgroundColor: statusColor(slot.status) }]} /><View style={{ flex: 1 }}><Text style={styles.itemTitle}>{slot.name}</Text><Text style={ui.body}>{clockLabel(slot.start_time)}–{clockLabel(slot.end_time)} · {money(slot.price)}</Text></View>{slot.status === 'booked' && slot.booking ? <ManageBooking id={slot.booking.id} name={slot.name} /> : <Status value={slot.status} />}</View>)}
       {!selectedEvents.length && !selectedSlots.length ? <Text style={styles.help}>No scheduled events or rental windows on this date.</Text> : null}
+      {data.policy?.enabled && policyEditor !== 'override' ? <Button title="Change or block this date" tone="secondary" onPress={() => setPolicyEditor('override')} disabled={busy} /> : null}
     </Card> : null}
+    {data.policy && !multiple && policyEditor === 'override' ? <RentalPolicyEditor
+      key={selectedValue} mode="override" today={data.today} day={selectedValue}
+      policy={data.policy} busy={busy} onSave={savePolicy} onClose={() => setPolicyEditor(null)}
+    /> : null}
 
     <SectionTitle title="Add availability" />
     <Card style={styles.formCard}>
@@ -238,8 +275,16 @@ export default function RentalAvailabilityScreen() {
       <View style={styles.slotDate}><Text style={styles.slotMonth}>{dateFromValue(slot.date).toLocaleString('en-US', { month: 'short' }).toUpperCase()}</Text><Text style={styles.slotDay}>{dateFromValue(slot.date).getDate()}</Text></View>
       <View style={styles.slotCopy}><View style={styles.slotHeading}><Text style={styles.slotName}>{slot.name}</Text><Status value={slot.status} /></View><Text style={ui.body}>{clockLabel(slot.start_time)}–{clockLabel(slot.end_time)} · {money(slot.price)} · {slot.driver_limit} drivers</Text><Text style={styles.bookingText}>{slot.booking ? `${slot.booking.name} · ${slot.status === 'booked' ? 'Confirmed renter' : 'Payment hold'}` : 'Visible to drivers'}</Text></View>
       {slot.status === 'open' ? <Pressable disabled={busy} onPress={() => remove(slot)} style={styles.removeButton}><Text style={styles.removeText}>Remove</Text></Pressable> : null}
+      {slot.status === 'booked' && slot.booking ? <ManageBooking id={slot.booking.id} name={slot.name} /> : null}
     </Card>) : <Empty title="No rental availability yet" detail="Choose a date and publish the first private-rental window." />}
   </Screen>;
+}
+
+function ManageBooking({ id, name }: { id: number; name: string }) {
+  return <Pressable accessibilityRole="button" accessibilityLabel={`Manage ${name}`} style={styles.removeButton}
+    onPress={() => router.push({ pathname: '/event-planning/rental-booking/[id]', params: { id: String(id) } })}>
+    <Text style={styles.todayText}>Manage</Text>
+  </Pressable>;
 }
 
 function LabeledField({ label, ...props }: { label: string } & React.ComponentProps<typeof Field>) { return <View><Text style={ui.label}>{label}</Text><Field {...props} /></View>; }

@@ -113,6 +113,13 @@ from .services.ticket_service import (
 )
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states
+from .services.rental_calendar_service import (
+    customer_rental_slots, lock_rental_track, office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date,
+    rental_day_is_unavailable, rental_policy_payload, reschedule_private_day, save_rental_override, save_rental_policy,
+)
+from .services.rental_operations_service import (
+    can_refund_rental, notify_private_day_move, refund_private_day, rental_refund_payload,
+)
 from .services.rental_service import (
     MAX_RENTAL_BATCH_DAYS,
     RentalInviteError,
@@ -2574,6 +2581,7 @@ def driver_events():
 @mobile_login_required("user")
 def driver_private_rentals():
     today = _local_today()
+    refresh_rental_calendar()
     slots = (
         PrivateRentalSlot.query.options(selectinload(PrivateRentalSlot.track))
         .filter(
@@ -2584,6 +2592,7 @@ def driver_private_rentals():
         .all()
     )
     bookings = active_bookings_by_slot([slot.id for slot in slots])
+    slots = customer_rental_slots(slots, bookings)
     tracks = {}
     rentals = []
     for slot in slots:
@@ -2648,6 +2657,8 @@ def driver_rental_checkout_details(slot_id):
     booking = active_bookings_by_slot([slot.id]).get(slot.id)
     if booking and booking.user_id != g.mobile_user.id:
         return _json_error("This rental time is no longer available.", 409, "rental_unavailable")
+    if not booking and rental_day_is_unavailable(slot):
+        return _json_error("This rental day is no longer available.", 409, "rental_unavailable")
     cars = Car.query.filter_by(user_id=g.mobile_user.id).order_by(Car.created_at.desc()).all()
     return jsonify({
         "slot": _driver_rental_slot(slot, booking, _driver_rental_track(slot.track)),
@@ -2669,7 +2680,11 @@ def driver_rental_checkout_create(slot_id):
     )
 
     user = g.mobile_user
-    slot = PrivateRentalSlot.query.filter_by(id=slot_id).with_for_update().first()
+    existing_slot = db.session.get(PrivateRentalSlot, slot_id)
+    if not existing_slot:
+        return _json_error("This rental time is no longer available.", 404, "rental_unavailable")
+    lock_rental_track(existing_slot.track_id)
+    slot = PrivateRentalSlot.query.filter_by(id=slot_id).populate_existing().with_for_update().first()
     if not slot or not slot.is_active or slot.slot_date < _local_today():
         return _json_error("This rental time is no longer available.", 404, "rental_unavailable")
     booking = active_bookings_by_slot([slot.id], for_update=True).get(slot.id)
@@ -2677,6 +2692,8 @@ def driver_rental_checkout_create(slot_id):
         if booking.user_id == user.id:
             return _driver_rental_checkout_response(booking)
         return _json_error("Someone else reserved this rental time.", 409, "rental_unavailable")
+    if rental_day_is_unavailable(slot):
+        return _json_error("This rental day is no longer available.", 409, "rental_unavailable")
 
     body = request.get_json(silent=True)
     if not isinstance(body, dict):
@@ -4637,8 +4654,12 @@ def staff_event_create():
     if not waiver:
         return _json_error("Select the driver waiver required for this event.", 400, "invalid_waiver")
 
-    db.session.query(Track).filter(Track.id == track_id).with_for_update().one()
-    rental_conflict = event_conflicts_with_rental_slot(
+    lock_rental_track(track_id)
+    try:
+        automatic_days = prepare_public_event_date(track_id, event_date)
+    except RentalInviteError as error:
+        return _json_error(str(error), error.status, error.code)
+    rental_conflict = not automatic_days and event_conflicts_with_rental_slot(
         track_id, event_date, start_time, end_time
     )
     if rental_conflict:
@@ -4772,6 +4793,8 @@ def _staff_rental_payload(raw_month=None):
     )
     all_slots = {slot.id: slot for slot in [*month_slots, *upcoming_slots]}
     bookings = active_bookings_by_slot(list(all_slots))
+    month_slots = customer_rental_slots(month_slots, bookings)
+    upcoming_slots = customer_rental_slots(upcoming_slots, bookings)
     events = (
         Event.query.filter(
             Event.track_id == track_id,
@@ -4790,6 +4813,7 @@ def _staff_rental_payload(raw_month=None):
         },
         "today": _local_today().isoformat(),
         "max_batch_days": MAX_RENTAL_BATCH_DAYS,
+        "policy": rental_policy_payload(track_id, calendar["month_value"]),
         "slots": [
             _rental_slot_payload(slot, bookings.get(slot.id)) for slot in month_slots
         ],
@@ -4815,7 +4839,80 @@ def staff_private_rentals():
     guard = _mobile_office_guard()
     if guard:
         return guard
+    refresh_rental_calendar(g.mobile_user.track_id)
     return jsonify(_staff_rental_payload(request.args.get("month")))
+
+
+@mobile_api_bp.put("/staff/private-rentals/automatic")
+@mobile_login_required("employee")
+def staff_rental_automatic():
+    guard = _mobile_office_guard()
+    if guard:
+        return guard
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or type(body.get("enabled")) is not bool:
+        return _json_error("Choose whether to open dates automatically.", 400, "invalid_policy")
+    try:
+        save_rental_policy(g.mobile_user.track_id, body, enabled=body["enabled"])
+    except RentalInviteError as error:
+        return _json_error(str(error), error.status, error.code)
+    return jsonify(_staff_rental_payload(request.args.get("month")))
+
+
+@mobile_api_bp.put("/staff/private-rentals/override")
+@mobile_login_required("employee")
+def staff_rental_override():
+    guard = _mobile_office_guard()
+    if guard:
+        return guard
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _json_error("Choose a date and an availability option.", 400, "invalid_override")
+    try:
+        day = rental_date(body.get("date"))
+        save_rental_override(g.mobile_user.track_id, day, body.get("action"), body)
+    except RentalInviteError as error:
+        return _json_error(str(error), error.status, error.code)
+    return jsonify(_staff_rental_payload(day.strftime("%Y-%m")))
+
+
+def _staff_rental_booking_payload(booking):
+    return {
+        "id": booking.id, "date": booking.slot.slot_date.isoformat(),
+        "name": booking.event.event_name if booking.event else booking.slot.name,
+        "buyer_name": f"{booking.buyer.first_name} {booking.buyer.last_name}",
+        "start_time": _time_value(booking.slot.start_time), "end_time": _time_value(booking.slot.end_time),
+        "amount_cents": booking.amount_cents, "method": booking.payment_method, "mode": booking.payment_mode,
+        "can_move": bool(booking.event and booking.status == "confirmed" and booking.slot.slot_date >= _local_today()),
+        "can_refund": can_refund_rental(booking), "refund": rental_refund_payload(booking),
+    }
+
+
+@mobile_api_bp.route("/staff/private-rentals/bookings/<int:booking_id>", methods=["GET", "POST"])
+@mobile_login_required("employee")
+def staff_manage_rental_booking(booking_id):
+    guard = _mobile_office_guard()
+    if guard:
+        return guard
+    track_id = g.mobile_user.track_id
+    try:
+        booking = office_rental_booking(track_id, booking_id)
+        if request.method == "POST":
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict):
+                return _json_error("Choose a booking action.", 400, "invalid_action")
+            if body.get("action") == "move":
+                booking, previous, recipients = reschedule_private_day(
+                    track_id, booking_id, rental_date(body.get("date")), g.mobile_user.full_name,
+                )
+                notify_private_day_move(booking, previous, recipients)
+            elif body.get("action") == "refund" and body.get("confirm") is True:
+                refund_private_day(track_id, booking_id, g.mobile_user.full_name)
+            else:
+                return _json_error("Confirm the booking action.", 400, "invalid_action")
+    except RentalInviteError as error:
+        return _json_error(str(error), error.status, error.code)
+    return jsonify({"booking": _staff_rental_booking_payload(booking)})
 
 
 @mobile_api_bp.post("/staff/private-rentals")
@@ -4890,6 +4987,7 @@ def staff_private_rental_remove(slot_id):
     guard = _mobile_office_guard()
     if guard:
         return guard
+    lock_rental_track(g.mobile_user.track_id)
     slot = PrivateRentalSlot.query.filter_by(
         id=slot_id, track_id=g.mobile_user.track_id, is_active=True
     ).with_for_update().first()
@@ -4900,8 +4998,14 @@ def staff_private_rental_remove(slot_id):
             "Booked or held rental slots cannot be removed.", 409, "slot_booked"
         )
     month = slot.slot_date.strftime("%Y-%m")
-    slot.is_active = False
-    db.session.commit()
+    if slot.automatic:
+        try:
+            save_rental_override(slot.track_id, slot.slot_date, "block", {})
+        except RentalInviteError as error:
+            return _json_error(str(error), error.status, error.code)
+    else:
+        slot.is_active = False
+        db.session.commit()
     return jsonify(_staff_rental_payload(month))
 
 
@@ -5297,6 +5401,13 @@ def staff_event_general_update(event_id):
         layout = TrackLayout.query.filter_by(id=layout_id, track_id=event.track_id).first()
         if not layout:
             return _json_error("Choose a valid track layout.", 400, "invalid_layout")
+    lock_rental_track(event.track_id)
+    try:
+        automatic_days = prepare_public_event_date(event.track_id, event_date)
+    except RentalInviteError as error:
+        return _json_error(str(error), error.status, error.code)
+    if not automatic_days and event_conflicts_with_rental_slot(event.track_id, event_date, start_time, end_time):
+        return _json_error("This event overlaps private-rental availability.", 409, "rental_conflict")
     event.event_name = name
     event.event_date = event_date
     event.event_start_time = start_time

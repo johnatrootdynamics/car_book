@@ -1,0 +1,6 @@
+<div class="rental-planning-fields">
+  <label>Start time <input name="start_time" type="time" value="{{ terms.start_time }}" required></label>
+  <label>End time <input name="end_time" type="time" value="{{ terms.end_time }}" required></label>
+  <label>Price (USD) <input name="price" type="number" min="0" step="0.01" value="{{ terms.price }}" required></label>
+  <label>Driver limit <input name="driver_limit" type="number" min="1" max="500" value="{{ terms.driver_limit }}" required></label>
+</div>

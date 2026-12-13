@@ -125,10 +125,10 @@ def active_bookings_by_slot(slot_ids, now=None, *, for_update=False):
 
 
 def lock_rental_booking(booking):
-    # All booking writes lock the slot first, including provider callbacks.
-    slot = PrivateRentalSlot.query.filter_by(id=booking.slot_id).populate_existing().with_for_update().one()
+    # Keep the track lock ahead of the slot and booking locks used by scheduling writers.
+    Track.query.filter_by(id=booking.slot.track_id).with_for_update().one()
     db.session.refresh(booking, with_for_update=True)
-    return slot
+    return PrivateRentalSlot.query.filter_by(id=booking.slot_id).populate_existing().with_for_update().one()
 
 
 def create_rental_hold(slot, user_id, car_id, payment_method, payment_mode):

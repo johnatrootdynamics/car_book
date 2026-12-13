@@ -71,7 +71,13 @@ from .services.storage_service import build_presigned_read_url
 from .services.capacity_service import driver_order_fits_capacity, ticket_availability
 from .services.order_service import filter_order_rows, format_money, load_order_rows, summarize_orders
 from .services.payment_service import effective_payment_status, payment_is_confirmed
+from .services.rental_calendar_service import (
+    customer_rental_slots, lock_rental_track, office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date,
+    rental_policy_payload, reschedule_private_day, save_rental_override, save_rental_policy,
+)
+from .services.rental_operations_service import can_refund_rental, notify_private_day_move, refund_private_day
 from .services.rental_service import (
+    RentalInviteError,
     active_bookings_by_slot,
     confirmed_private_rental,
     event_conflicts_with_rental_slot,
@@ -746,6 +752,7 @@ def events_index():
     if guard:
         return guard
     track = Track.query.get_or_404(active_track_id())
+    refresh_rental_calendar(track.id)
     upcoming_events = (
         Event.query.filter(
             Event.track_id == active_track_id(),
@@ -786,6 +793,7 @@ def events_index():
     for event in calendar_events:
         calendar_items_by_date.setdefault(event.event_date, []).append({"kind": "event", "event": event})
     bookings_by_slot = active_bookings_by_slot([slot.id for slot in calendar_slots])
+    calendar_slots = customer_rental_slots(calendar_slots, bookings_by_slot)
     for slot in calendar_slots:
         if bookings_by_slot.get(slot.id) and bookings_by_slot[slot.id].event_id:
             continue
@@ -812,7 +820,13 @@ def private_rentals():
         return guard
     track_id = active_track_id()
     track = Track.query.get_or_404(track_id)
+    refresh_rental_calendar(track_id)
     calendar = rental_month_context(request.args.get("month"))
+    selected_day = request.args.get("day", "")
+    try:
+        selected_day = rental_date(selected_day).isoformat()
+    except RentalInviteError:
+        selected_day = ""
     form = PrivateRentalSlotForm()
     skipped_dates = {}
     if request.method == "GET":
@@ -874,6 +888,7 @@ def private_rentals():
         .all()
     )
     bookings_by_slot = active_bookings_by_slot([slot.id for slot in slots])
+    slots = customer_rental_slots(slots, bookings_by_slot)
     slots_by_date = {}
     for slot in slots:
         slots_by_date.setdefault(slot.slot_date, []).append(slot)
@@ -888,6 +903,14 @@ def private_rentals():
         .all()
     )
     upcoming_bookings = active_bookings_by_slot([slot.id for slot in upcoming_slots])
+    upcoming_slots = customer_rental_slots(upcoming_slots, upcoming_bookings)
+    calendar_events = Event.query.filter(
+        Event.track_id == track_id, Event.event_date >= calendar["range_start"],
+        Event.event_date <= calendar["range_end"],
+    ).order_by(Event.event_date, Event.id).all()
+    events_by_date = {}
+    for event in calendar_events:
+        events_by_date.setdefault(event.event_date, event)
     return render_template(
         "employee/private_rentals.html",
         track=track,
@@ -898,8 +921,75 @@ def private_rentals():
         upcoming_slots=upcoming_slots,
         upcoming_bookings=upcoming_bookings,
         skipped_dates=skipped_dates,
+        rental_policy=rental_policy_payload(track_id, calendar["month_value"]),
+        selected_day=selected_day or max(date.today(), calendar["first"]).isoformat(),
+        events_by_date=events_by_date,
         today=date.today(),
         money=format_money,
+    )
+
+
+@employee_bp.post("/private-rentals/automatic")
+@login_required
+def private_rental_automatic():
+    guard = require_office_staff()
+    if guard:
+        return guard
+    try:
+        save_rental_policy(active_track_id(), request.form, enabled=request.form.get("enabled") == "yes")
+        flash("Automatic private day availability updated.", "success")
+    except RentalInviteError as error:
+        flash(str(error), "error")
+    return redirect(url_for("employee.private_rentals", month=request.args.get("month")))
+
+
+@employee_bp.post("/private-rentals/override")
+@login_required
+def private_rental_override():
+    guard = require_office_staff()
+    if guard:
+        return guard
+    raw_date = request.form.get("date")
+    try:
+        day = rental_date(raw_date)
+        save_rental_override(active_track_id(), day, request.form.get("action"), request.form)
+        flash("Private day availability updated.", "success")
+    except RentalInviteError as error:
+        flash(str(error), "error")
+    return redirect(url_for("employee.private_rentals", month=request.args.get("month"), day=raw_date))
+
+
+@employee_bp.route("/private-rentals/bookings/<int:booking_id>/manage", methods=["GET", "POST"])
+@login_required
+def private_rental_manage_booking(booking_id):
+    guard = require_office_staff()
+    if guard:
+        return guard
+    track_id = active_track_id()
+    try:
+        booking = office_rental_booking(track_id, booking_id)
+    except RentalInviteError as error:
+        return str(error), error.status
+    if request.method == "POST":
+        try:
+            if request.form.get("action") == "move":
+                booking, previous, recipients = reschedule_private_day(
+                    track_id, booking_id, rental_date(request.form.get("date")), current_user.full_name,
+                )
+                notify_private_day_move(booking, previous, recipients)
+                flash("Private day date saved.", "success")
+            elif request.form.get("action") == "refund" and request.form.get("confirm") == "yes":
+                refund = refund_private_day(track_id, booking_id, current_user.full_name)
+                tone = {"succeeded": "success", "failed": "error", "unverified": "error"}.get(refund.status, "info")
+                flash(f"Refund status: {refund.status.capitalize()}.", tone)
+            else:
+                flash("Confirm the requested change.", "error")
+        except RentalInviteError as error:
+            flash(str(error), "error")
+        return redirect(url_for("employee.private_rental_manage_booking", booking_id=booking_id))
+    return render_template(
+        "employee/private_rental_booking.html", booking=booking, refund=booking.refund,
+        can_refund=can_refund_rental(booking), today=date.today(), money=format_money,
     )
 
 
@@ -909,6 +999,7 @@ def private_rental_slot_remove(slot_id):
     guard = require_office_staff()
     if guard:
         return guard
+    lock_rental_track(active_track_id())
     slot = PrivateRentalSlot.query.filter_by(
         id=slot_id,
         track_id=active_track_id(),
@@ -916,6 +1007,12 @@ def private_rental_slot_remove(slot_id):
     active_booking = active_bookings_by_slot([slot.id], for_update=True).get(slot.id)
     if active_booking:
         flash("Booked or held rental slots cannot be removed.", "error")
+    elif slot.automatic:
+        try:
+            save_rental_override(slot.track_id, slot.slot_date, "block", {})
+            flash("This date was blocked from private rentals.", "success")
+        except RentalInviteError as error:
+            flash(str(error), "error")
     else:
         slot.is_active = False
         db.session.commit()
@@ -1491,6 +1588,7 @@ def order_detail(kind, order_id):
         back_endpoint="employee.orders",
         resend_endpoint="employee.resend_order_email",
         resolve_endpoint="employee.resolve_driver_order",
+        rental_manage_url=url_for("employee.private_rental_manage_booking", booking_id=order.id) if kind == "rental" else None,
     )
 
 
@@ -2084,8 +2182,15 @@ def event_new():
             if form.event_end_time.data <= form.event_start_time.data:
                 flash("Event end time must be after start time.", "error")
                 return render_template("employee/event_form.html", form=form, title="Create Event")
-        Track.query.filter_by(id=active_track_id()).with_for_update().one()
-        rental_conflict = event_conflicts_with_rental_slot(
+        lock_rental_track(active_track_id())
+        try:
+            automatic_days = prepare_public_event_date(active_track_id(), form.event_date.data)
+        except RentalInviteError as error:
+            flash(str(error), "error")
+            return render_template(
+                "employee/event_form.html", form=form, title="Create Event", track_layouts=layouts, event=None,
+            )
+        rental_conflict = not automatic_days and event_conflicts_with_rental_slot(
             active_track_id(),
             form.event_date.data,
             form.event_start_time.data,
@@ -2179,8 +2284,15 @@ def event_edit(event_id):
                 "employee/event_form.html", form=form, title="Edit Event",
                 track_layouts=layouts, event=event,
             )
-        Track.query.filter_by(id=active_track_id()).with_for_update().one()
-        rental_conflict = event_conflicts_with_rental_slot(
+        lock_rental_track(active_track_id())
+        try:
+            automatic_days = prepare_public_event_date(active_track_id(), form.event_date.data)
+        except RentalInviteError as error:
+            flash(str(error), "error")
+            return render_template(
+                "employee/event_form.html", form=form, title="Edit Event", track_layouts=layouts, event=event,
+            )
+        rental_conflict = not automatic_days and event_conflicts_with_rental_slot(
             active_track_id(),
             form.event_date.data,
             form.event_start_time.data,

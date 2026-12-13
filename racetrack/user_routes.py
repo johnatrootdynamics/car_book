@@ -97,6 +97,9 @@ from .services.rental_invite_service import (
     received_private_rental_invites,
     send_private_rental_invitations,
 )
+from .services.rental_calendar_service import (
+    customer_rental_slots, lock_rental_track, refresh_rental_calendar, rental_day_is_unavailable,
+)
 from .services.run_service import expire_stale_track_states
 from .services.ticket_service import (
     code_qr_png,
@@ -891,6 +894,8 @@ def _finalize_private_rental_booking(booking, transaction_id=None):
 
     if booking.payment_status == "canceled":
         raise ValueError("That private rental checkout has been canceled.")
+    if rental_day_is_unavailable(slot, booking):
+        raise ValueError("That private rental day is no longer available.")
     conflicting_booking = (
         PrivateRentalBooking.query.filter(
             PrivateRentalBooking.slot_id == slot.id,
@@ -1203,6 +1208,7 @@ def private_rental_tracks():
     guard = require_user()
     if guard:
         return guard
+    refresh_rental_calendar()
     slots = (
         PrivateRentalSlot.query.filter(
             PrivateRentalSlot.slot_date >= date.today(),
@@ -1212,6 +1218,7 @@ def private_rental_tracks():
         .all()
     )
     bookings_by_slot = active_bookings_by_slot([slot.id for slot in slots])
+    slots = customer_rental_slots(slots, bookings_by_slot)
     availability_by_track = {}
     for slot in slots:
         booking = bookings_by_slot.get(slot.id)
@@ -1251,6 +1258,7 @@ def private_rental_calendar(track_id):
     if guard:
         return guard
     track = Track.query.get_or_404(track_id)
+    refresh_rental_calendar(track.id)
     calendar = rental_month_context(request.args.get("month"))
     slots = (
         PrivateRentalSlot.query.filter(
@@ -1263,6 +1271,7 @@ def private_rental_calendar(track_id):
         .all()
     )
     bookings_by_slot = active_bookings_by_slot([slot.id for slot in slots])
+    slots = customer_rental_slots(slots, bookings_by_slot)
     slots_by_date = {}
     payment_choices_by_slot = {}
     for slot in slots:
@@ -1305,7 +1314,11 @@ def private_rental_book(slot_id):
     guard = require_user()
     if guard:
         return guard
-    slot = PrivateRentalSlot.query.filter_by(id=slot_id).with_for_update().first_or_404()
+    existing_slot = db.session.get(PrivateRentalSlot, slot_id)
+    if not existing_slot:
+        abort(404)
+    lock_rental_track(existing_slot.track_id)
+    slot = PrivateRentalSlot.query.filter_by(id=slot_id).populate_existing().with_for_update().first_or_404()
     calendar_url = url_for(
         "user.private_rental_calendar",
         track_id=slot.track_id,
@@ -1327,6 +1340,9 @@ def private_rental_book(slot_id):
             if active_booking.provider_checkout_url:
                 return redirect(active_booking.provider_checkout_url)
         flash("That private rental slot is already booked or currently in checkout.", "error")
+        return redirect(calendar_url)
+    if rental_day_is_unavailable(slot):
+        flash("That private rental day is no longer available.", "error")
         return redirect(calendar_url)
 
     car_id = request.form.get("car_id", type=int)
@@ -1776,6 +1792,9 @@ def spectator_tickets(event_id):
 @user_bp.route("/spectator/events")
 def spectator_events():
     q = (request.args.get("q") or "").strip()
+    driver_calendar = current_user.is_authenticated and current_user.account_type == "user"
+    if driver_calendar:
+        refresh_rental_calendar()
     query = Event.query.join(Track, Track.id == Event.track_id).filter(
         Event.event_date >= date.today(),
         Event.event_type == "public",
@@ -1791,7 +1810,7 @@ def spectator_events():
     events = query.order_by(Event.event_date.asc()).limit(60).all()
     calendar = rental_month_context(request.args.get("month"))
     visible_event_filter = Event.event_type == "public"
-    if current_user.is_authenticated and getattr(current_user, "account_type", None) == "user":
+    if driver_calendar:
         visible_event_filter = or_(
             Event.event_type == "public", Event.private_owner_user_id == current_user.id,
             db.session.query(EventRegistration.id).filter_by(event_id=Event.id, user_id=current_user.id).exists(),
@@ -1817,11 +1836,12 @@ def spectator_events():
             Track.city.ilike(like) | Track.state.ilike(like)
         )
     calendar_events = calendar_events_query.all()
-    calendar_slots = calendar_slots_query.all()
+    calendar_slots = calendar_slots_query.all() if driver_calendar else []
     calendar_items_by_date = {}
     for event in calendar_events:
         calendar_items_by_date.setdefault(event.event_date, []).append({"kind": "event", "event": event})
     bookings_by_slot = active_bookings_by_slot([slot.id for slot in calendar_slots])
+    calendar_slots = customer_rental_slots(calendar_slots, bookings_by_slot)
     for slot in calendar_slots:
         if bookings_by_slot.get(slot.id) and bookings_by_slot[slot.id].event_id:
             continue

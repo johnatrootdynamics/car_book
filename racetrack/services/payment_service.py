@@ -15,6 +15,9 @@ def payment_is_confirmed(payment_status, provider, amount_cents, transaction_id)
 
 
 def effective_payment_status(order):
+    refund = getattr(order, "refund", None)
+    if refund and refund.status == "succeeded":
+        return "refunded"
     status = order.payment_status or "pending"
     amount_cents = getattr(order, "total_cents", None)
     if amount_cents is None:

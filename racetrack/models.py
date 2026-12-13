@@ -435,6 +435,30 @@ class Event(db.Model):
     private_owner = db.relationship("User", foreign_keys=[private_owner_user_id])
 
 
+class PrivateRentalPolicy(db.Model):
+    __tablename__ = "private_rental_policies"
+
+    track_id = db.Column(db.Integer, db.ForeignKey("tracks.id"), primary_key=True)
+    enabled = db.Column(db.Boolean, nullable=False, default=False)
+    booking_days = db.Column(db.Integer, nullable=False, default=90)
+    start_time = db.Column(db.Time, nullable=False)
+    end_time = db.Column(db.Time, nullable=False)
+    price_cents = db.Column(db.Integer, nullable=False)
+    driver_limit = db.Column(db.Integer, nullable=False)
+
+
+class PrivateRentalDateOverride(db.Model):
+    __tablename__ = "private_rental_date_overrides"
+
+    track_id = db.Column(db.Integer, db.ForeignKey("tracks.id"), primary_key=True)
+    date = db.Column(db.Date, primary_key=True)
+    blocked = db.Column(db.Boolean, nullable=False, default=False)
+    start_time = db.Column(db.Time, nullable=True)
+    end_time = db.Column(db.Time, nullable=True)
+    price_cents = db.Column(db.Integer, nullable=True)
+    driver_limit = db.Column(db.Integer, nullable=True)
+
+
 class PrivateRentalSlot(db.Model):
     __tablename__ = "private_rental_slots"
 
@@ -447,6 +471,7 @@ class PrivateRentalSlot(db.Model):
     price_cents = db.Column(db.Integer, nullable=False, default=0)
     driver_limit = db.Column(db.Integer, nullable=False, default=1)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+    automatic = db.Column(db.Boolean, nullable=False, default=False)
     created_by_employee_id = db.Column(db.Integer, db.ForeignKey("employees.id"), nullable=True)
     created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
     updated_at = db.Column(
@@ -504,6 +529,31 @@ class PrivateRentalBooking(db.Model):
     __table_args__ = (
         db.Index("idx_private_rental_booking_slot_status", "slot_id", "status"),
     )
+
+
+class PrivateRentalRefund(db.Model):
+    __tablename__ = "private_rental_refunds"
+
+    booking_id = db.Column(db.Integer, db.ForeignKey("private_rental_bookings.id"), primary_key=True)
+    request_key = db.Column(db.String(36), nullable=False, unique=True)
+    amount_cents = db.Column(db.Integer, nullable=False)
+    status = db.Column(db.String(24), nullable=False)
+    provider_refund_id = db.Column(db.String(255), nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    attempted_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    requested_by = db.Column(db.String(150), nullable=False)
+    booking = db.relationship("PrivateRentalBooking", backref=db.backref("refund", uselist=False))
+
+
+class PrivateRentalDateChange(db.Model):
+    __tablename__ = "private_rental_date_changes"
+
+    id = db.Column(db.Integer, primary_key=True)
+    booking_id = db.Column(db.Integer, db.ForeignKey("private_rental_bookings.id"), nullable=False, index=True)
+    previous_date = db.Column(db.Date, nullable=False)
+    new_date = db.Column(db.Date, nullable=False)
+    changed_by = db.Column(db.String(150), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
 
 
 class PrivateRentalInvitation(db.Model):

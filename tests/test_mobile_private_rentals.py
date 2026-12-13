@@ -16,6 +16,9 @@ from racetrack.models import (
 )
 from racetrack.security import credential_fingerprint
 from racetrack.services.demo_data_service import create_demo_track
+from racetrack.services.rental_calendar_service import prepare_public_event_date, refresh_rental_calendar
+from racetrack.services.rental_operations_service import _provider_refund
+from racetrack.services.rental_service import RentalInviteError
 from test_browser_privacy import PageMarkup, make_privacy_test_app
 
 
@@ -388,6 +391,156 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         duplicate = self.client.post(self.staff_route, headers=self.staff_headers, json={**settings, "date": future})
         self.assertEqual(duplicate.status_code, 409, duplicate.json)
         self.assertEqual(duplicate.json["error"], "rental_conflict")
+
+    def test_automatic_days_roll_forward_and_public_events_take_precedence(self):
+        today = self.today + timedelta(days=90)
+        public_day = today + timedelta(days=1)
+        blocked_day = today + timedelta(days=2)
+        custom_day = today + timedelta(days=3)
+        with self.app.app_context():
+            db.session.add(Event(track_id=self.track_id, event_name="Race day", event_date=public_day))
+            db.session.commit()
+
+        settings = {"enabled": True, "booking_days": 5, "start_time": "09:00", "end_time": "17:00",
+                    "price": "250", "driver_limit": 12}
+        with patch("racetrack.services.rental_calendar_service.rental_today", return_value=today):
+            result = self.client.put(self.staff_route + "/automatic", headers=self.staff_headers, json=settings)
+            self.assertEqual(result.status_code, 200, result.json)
+            result = self.client.put(self.staff_route + "/override", headers=self.staff_headers,
+                                     json={"action": "block", "date": blocked_day.isoformat()})
+            self.assertEqual(result.status_code, 200, result.json)
+            result = self.client.put(self.staff_route + "/override", headers=self.staff_headers, json={
+                **settings, "action": "custom", "date": custom_day.isoformat(), "start_time": "11:00", "price": "325",
+            })
+            self.assertEqual(result.status_code, 200, result.json)
+            with self.app.app_context():
+                slots = {slot.slot_date: slot for slot in PrivateRentalSlot.query.filter_by(automatic=True, is_active=True)}
+                self.assertEqual(set(slots), {today, custom_day, today + timedelta(days=4)})
+                self.assertEqual((slots[custom_day].start_time, slots[custom_day].price_cents), (time(11), 32500))
+                prepare_public_event_date(self.track_id, custom_day)
+                db.session.add(Event(track_id=self.track_id, event_name="Added public event", event_date=custom_day))
+                db.session.commit()
+        with patch("racetrack.services.rental_calendar_service.rental_today", return_value=today + timedelta(days=1)):
+            with self.app.app_context():
+                refresh_rental_calendar(self.track_id)
+                open_days = {slot.slot_date for slot in PrivateRentalSlot.query.filter_by(automatic=True, is_active=True)}
+                self.assertIn(today + timedelta(days=5), open_days)
+                self.assertNotIn(custom_day, open_days)
+                self.assertNotIn(public_day, open_days)
+                self.assertNotIn(blocked_day, open_days)
+
+    @patch("racetrack.user_routes._safe_send_email")
+    def test_driver_can_book_an_automatic_day_and_close_it_to_other_drivers(self, send_email):
+        with patch("racetrack.services.rental_calendar_service.rental_today",
+                   return_value=self.today + timedelta(days=60)):
+            result = self.client.put(self.staff_route + "/automatic", headers=self.staff_headers, json={
+                "enabled": True, "booking_days": 2, "start_time": "09:00", "end_time": "17:00",
+                "price": "0", "driver_limit": 12,
+            })
+            self.assertEqual(result.status_code, 200, result.json)
+            with self.app.app_context():
+                slot = PrivateRentalSlot.query.filter_by(automatic=True).order_by(PrivateRentalSlot.slot_date).first()
+                slot_id, slot_date = slot.id, slot.slot_date
+            response = self.client.post(f"{self.checkout}/slots/{slot_id}", headers=self.driver_headers, json={
+                "car_id": self.car_ids[0], "price_cents": 0, "payment_method": "other",
+            })
+            self.assertEqual(response.status_code, 201, response.json)
+            self.assertEqual(response.json["booking"]["status"], "confirmed")
+            other = self.client.get(f"{self.route}/private-rentals", headers=self.other_headers)
+            self.assertNotIn(slot_id, [item["id"] for item in other.json["rentals"]])
+            with self.app.app_context():
+                with self.assertRaises(RentalInviteError):
+                    prepare_public_event_date(self.track_id, slot_date)
+        send_email.assert_called_once()
+
+    @patch("racetrack.services.rental_operations_service.send_email")
+    def test_office_moves_private_day_without_reissuing_tickets(self, notify):
+        with self.app.app_context():
+            slot = self.slot("Move this private day", 42)
+            slot.automatic = True
+            user_id, guest_id = self.driver_ids
+            self.book(slot, user_id, confirmed=True)
+            db.session.flush()
+            booking = PrivateRentalBooking.query.filter_by(slot_id=slot.id).one()
+            event_id, booking_id, previous = booking.event_id, booking.id, slot.slot_date
+            original_ticket = EventRegistration(event_id=event_id, user_id=user_id, car_id=self.car_ids[0],
+                                                checkin_code="move-test-ticket")
+            db.session.add(original_ticket)
+            db.session.add(PrivateRentalInvitation(event_id=event_id, recipient_id=guest_id))
+            collision = previous + timedelta(days=1)
+            destination = previous + timedelta(days=2)
+            db.session.add(Event(track_id=self.track_id, event_name="Occupied", event_date=collision))
+            db.session.commit()
+        route = f"{self.staff_route}/bookings/{booking_id}"
+        blocked = self.client.post(route, headers=self.staff_headers, json={"action": "move", "date": collision.isoformat()})
+        self.assertEqual(blocked.status_code, 409)
+        moved = self.client.post(route, headers=self.staff_headers, json={"action": "move", "date": destination.isoformat()})
+        self.assertEqual(moved.status_code, 200, moved.json)
+        self.assertEqual(moved.json["booking"]["date"], destination.isoformat())
+        with self.app.app_context():
+            booking = db.session.get(PrivateRentalBooking, booking_id)
+            self.assertEqual((booking.event_id, booking.event.event_date, booking.slot.slot_date),
+                             (event_id, destination, destination))
+            self.assertEqual(EventRegistration.query.filter_by(event_id=event_id).one().checkin_code, "move-test-ticket")
+            with self.assertRaises(RentalInviteError):
+                prepare_public_event_date(self.track_id, destination)
+        self.assertEqual(notify.call_count, 2)
+
+    @patch("racetrack.services.rental_operations_service.send_email")
+    @patch("racetrack.services.rental_operations_service._provider_refund")
+    @patch("racetrack.user_routes._payment_credentials", return_value={"mode": "test", "secret_key": "sk_test_fixture"})
+    def test_refund_uses_original_mode_and_checks_pending_refund_without_reissuing(self, credentials, provider, notify):
+        with self.app.app_context():
+            slot = self.slot("Refund this private day", 43)
+            self.book(slot, self.driver_ids[0], confirmed=True)
+            db.session.flush()
+            booking = PrivateRentalBooking.query.filter_by(slot_id=slot.id).one()
+            booking.amount_cents = 17500
+            booking.payment_mode = "test"
+            booking.provider_transaction_id = "pi_fixture"
+            booking_id = booking.id
+            db.session.commit()
+        route = f"{self.staff_route}/bookings/{booking_id}"
+        options = {"action": "refund", "confirm": True}
+        provider.side_effect = [("re_fixture", "pending", 17500, "usd"), ("re_fixture", "succeeded", 17500, "usd")]
+        self.assertEqual(self.client.post(route, headers=self.driver_headers, json=options).status_code, 403)
+        self.assertEqual(self.client.post(route, headers=self.staff_headers, json={"action": "refund"}).status_code, 400)
+        pending = self.client.post(route, headers=self.staff_headers, json=options)
+        self.assertEqual(pending.json["booking"]["refund"]["status"], "pending")
+        done = self.client.post(route, headers=self.staff_headers, json=options)
+        self.assertEqual(done.json["booking"]["refund"]["status"], "succeeded")
+        repeated = self.client.post(route, headers=self.staff_headers, json=options)
+        self.assertEqual(repeated.json["booking"]["refund"]["status"], "succeeded")
+        self.assertEqual(provider.call_count, 2)
+        self.assertIsNone(provider.call_args_list[0].args[-1])
+        self.assertEqual(provider.call_args_list[1].args[-1], "re_fixture")
+        self.assertEqual(provider.call_args_list[0].args[4], provider.call_args_list[1].args[4])
+        self.assertEqual(credentials.call_args.kwargs["mode"], "test")
+        with self.app.app_context():
+            self.assertEqual(db.session.get(PrivateRentalBooking, booking_id).status, "confirmed")
+        notify.assert_called_once()
+
+    @patch("racetrack.services.rental_operations_service._paypal_headers", return_value={})
+    @patch("racetrack.services.rental_operations_service.requests.post")
+    def test_paypal_refund_uses_sandbox_capture_and_exact_amount(self, post, headers):
+        post.return_value.json.return_value = {
+            "id": "refund-fixture", "status": "COMPLETED", "amount": {"value": "17.50", "currency_code": "USD"},
+        }
+        credentials = {"mode": "test"}
+        refund = _provider_refund("paypal", "capture-fixture", 1750, credentials, "request-fixture", None)
+        self.assertEqual(refund, ("refund-fixture", "completed", 1750, "USD"))
+        self.assertEqual(post.call_args.args[0], "https://api-m.sandbox.paypal.com/v2/payments/captures/capture-fixture/refund")
+        self.assertEqual(post.call_args.kwargs["json"], {"amount": {"value": "17.50", "currency_code": "USD"}})
+        headers.assert_called_once_with(credentials, request_id="request-fixture")
+
+    @patch("racetrack.services.rental_operations_service.stripe.Refund.create")
+    def test_stripe_refund_uses_payment_intent_and_idempotency_key(self, create):
+        create.return_value = {"id": "re_fixture", "status": "succeeded", "amount": 1750, "currency": "usd"}
+        result = _provider_refund("stripe", "pi_fixture", 1750, {"secret_key": "sk_test_fixture"}, "retry-key", None)
+        self.assertEqual(result, ("re_fixture", "succeeded", 1750, "usd"))
+        create.assert_called_once_with(
+            payment_intent="pi_fixture", amount=1750, api_key="sk_test_fixture", idempotency_key="retry-key",
+        )
 
     def test_web_office_can_publish_a_range_across_months(self):
         boundary = (self.today.replace(day=1) + timedelta(days=62)).replace(day=1)

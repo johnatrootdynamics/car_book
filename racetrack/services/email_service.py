@@ -622,7 +622,7 @@ def send_private_rental_confirmation(booking):
             f"Your private track rental at {slot.track.name} is confirmed.\n\n"
             f"Date: {date_label}\n"
             f"Time: {time_label}\n"
-            f"Driver limit: {slot.driver_limit}\n"
+            f"Driver limit: {booking.event.driver_capacity if booking.event else slot.driver_limit}\n"
             f"Total: {_money(booking.amount_cents)}\n\n"
             "The private day is now in your dashboard. The track office can help coordinate additional drivers.\n\n"
             "Thanks,\nTrack Ops"

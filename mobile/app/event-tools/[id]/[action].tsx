@@ -4,7 +4,9 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Image, Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
 
+import { NativeDateTimeField } from '@/components/planning';
 import { Button, Card, Empty, Field, Loading, Screen, SectionTitle, ui } from '@/components/ui';
+import { dateFromValue, dateValue } from '@/lib/calendar';
 import { eventDate, money } from '@/lib/format';
 import { palette } from '@/lib/theme';
 import type { TrackEvent } from '@/lib/types';
@@ -132,8 +134,9 @@ function GeneralPanel({ eventId, data, onData }: PanelProps) {
   if (editing) return <>
     <Card style={styles.formCard}>
       <LabeledField label="Event name" value={String(form.name)} onChangeText={value => update('name', value)} />
-      <LabeledField label="Date · YYYY-MM-DD" value={String(form.date)} onChangeText={value => update('date', value)} autoCapitalize="none" />
-      <View style={styles.twoColumn}><View style={styles.column}><LabeledField label="Start · HH:MM" value={String(form.start_time)} onChangeText={value => update('start_time', value)} autoCapitalize="none" /></View><View style={styles.column}><LabeledField label="End · HH:MM" value={String(form.end_time)} onChangeText={value => update('end_time', value)} autoCapitalize="none" /></View></View>
+      <NativeDateTimeField label="Event date" mode="date" value={dateFromValue(form.date)} onChange={value => value && update('date', dateValue(value))} />
+      <ScheduleTimeField label="Start time" value={form.start_time} onChange={value => update('start_time', value)} />
+      <ScheduleTimeField label="End time" value={form.end_time} onChange={value => update('end_time', value)} />
       <SectionTitle title="Admission pricing" />
       <View style={styles.twoColumn}><View style={styles.column}><LabeledField label="Driver" value={String(form.driver_price)} onChangeText={value => update('driver_price', value)} keyboardType="decimal-pad" /></View><View style={styles.column}><LabeledField label="Spectator" value={String(form.spectator_price)} onChangeText={value => update('spectator_price', value)} keyboardType="decimal-pad" /></View></View>
       <LabeledField label="Vendor representative" value={String(form.vendor_price)} onChangeText={value => update('vendor_price', value)} keyboardType="decimal-pad" />
@@ -224,7 +227,8 @@ function SchedulePanel({ eventId, data, onData }: PanelProps) {
       <Text style={styles.hint}>Event window: {clockLabel(schedule.start_time)} – {clockLabel(schedule.end_time)}</Text>
       <Text style={ui.label}>Driver class</Text>
       <View style={styles.choices}>{schedule.classes.map(value => <Choice key={value} label={`Class ${value}`} selected={form.class_code === value} onPress={() => setForm(current => ({ ...current, class_code: value }))} />)}</View>
-      <View style={styles.twoColumn}><View style={styles.column}><LabeledField label="Start · HH:MM" value={form.start_time} onChangeText={value => setForm(current => ({ ...current, start_time: value }))} autoCapitalize="none" /></View><View style={styles.column}><LabeledField label="End · HH:MM" value={form.end_time} onChangeText={value => setForm(current => ({ ...current, end_time: value }))} autoCapitalize="none" /></View></View>
+      <ScheduleTimeField label="Start time" value={form.start_time} onChange={value => setForm(current => ({ ...current, start_time: value }))} />
+      <ScheduleTimeField label="End time" value={form.end_time} onChange={value => setForm(current => ({ ...current, end_time: value }))} />
     </Card>
     {error ? <Notice tone="error" text={error} /> : null}
     <Button title={busy ? 'Saving slot…' : 'Save slot'} onPress={save} disabled={busy} />
@@ -316,6 +320,12 @@ function Stat({ label, value, detail }: { label: string; value: string; detail?:
 function Avatar({ label, uri, small = false }: { label: string; uri?: string | null; small?: boolean }) { const size = small ? styles.avatarSmall : null; return <View style={[styles.avatar, size]}>{uri ? <Image source={{ uri }} style={styles.avatarImage} /> : <Text style={[styles.avatarText, small && styles.avatarTextSmall]}>{initials(label)}</Text>}</View>; }
 function Bar({ label, value, max }: { label: string; value: number; max: number }) { return <View style={styles.barRow}><View style={ui.between}><Text style={styles.barLabel}>{label}</Text><Text style={styles.barValue}>{value}</Text></View><View style={styles.barTrack}><View style={[styles.barFill, { width: `${Math.max(value ? 8 : 0, value / max * 100)}%` }]} /></View></View>; }
 function initials(value: string) { return value.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join('').toUpperCase(); }
+function ScheduleTimeField({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const selected = value ? new Date(`2000-01-01T${value.slice(0, 5)}:00`) : null;
+  return <NativeDateTimeField label={label} mode="time" value={selected}
+    onChange={next => next && onChange(next.toTimeString().slice(0, 5))} />;
+}
+
 function clockLabel(value?: string | null) { if (!value) return 'Not set'; const [hourValue, minute = '00'] = value.slice(0, 5).split(':'); const hour = Number(hourValue); return `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`; }
 function dateTimeLabel(value: string) { const normalized = /Z$|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`; return new Date(normalized).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' }); }
 function shortDate(value: string) { return new Date(`${value}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); }

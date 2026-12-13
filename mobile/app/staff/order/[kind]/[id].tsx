@@ -1,4 +1,4 @@
-import { useLocalSearchParams } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, StyleSheet, Text, View } from 'react-native';
 
@@ -54,6 +54,9 @@ export default function StaffOrderDetailScreen() {
       {order.transaction_id ? <Detail label="Transaction" value={order.transaction_id} /> : null}
     </Card>
     {message ? <Text style={styles.message}>{message}</Text> : null}
+    {order.kind === 'rental' ? <Button title="Manage private day" tone="secondary" onPress={() => router.push({
+      pathname: '/event-planning/rental-booking/[id]', params: { id: String(order.id) },
+    })} /> : null}
     <SectionTitle title="Order items" />
     {order.items.map((item, index) => <Card key={item.id || index}><View style={ui.between}><View style={styles.itemCopy}><Text style={ui.title}>{item.label}</Text><Text style={ui.body}>{item.event || item.date}{item.car ? ` · ${item.car.label}` : ''}</Text></View>{item.amount !== undefined ? <Text style={styles.amount}>{money(item.amount)}</Text> : null}</View>{item.quantity ? <Text style={styles.meta}>Quantity {item.quantity}</Text> : null}{item.checked_in_at ? <Text style={styles.checked}>Checked in {new Date(item.checked_in_at).toLocaleString()}</Text> : null}</Card>)}
     <Button title={busy ? 'Sending…' : 'Resend confirmation email'} disabled={busy || order.payment_status !== 'paid' || !order.buyer_email} onPress={resend} />

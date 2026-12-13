@@ -13,6 +13,9 @@
     </div>
     <div class="order-detail-actions">
       <span class="order-status-pill large {{ payment_status }}">{{ payment_status|title }}</span>
+      {% if rental_manage_url is defined and rental_manage_url %}
+        <a class="btn btn-secondary btn-sm" href="{{ rental_manage_url }}">Manage private day</a>
+      {% endif %}
       {% if payment_status == 'paid' %}
         <form method="post" action="{{ url_for(resend_endpoint, kind=kind, order_id=order.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -26,7 +29,7 @@
       {% endif %}
     </div>
   </div>
-  {% if payment_status != 'paid' %}
+  {% if payment_status not in ('paid', 'refunded') %}
     <div class="order-hold-notice"><i class="bi bi-shield-exclamation"></i><span><strong>Fulfillment is on hold.</strong> Tickets, signup access, receipts, and gate check-in remain locked until payment is confirmed.</span></div>
   {% endif %}
 </section>
@@ -107,7 +110,7 @@
       <div><dt>Rental</dt><dd>{{ order.slot.name }}</dd></div>
       <div><dt>Date</dt><dd>{{ order.slot.slot_date.strftime('%B %-d, %Y') }}</dd></div>
       <div><dt>Track time</dt><dd>{{ order.slot.start_time.strftime('%-I:%M %p') }}–{{ order.slot.end_time.strftime('%-I:%M %p') }}</dd></div>
-      <div><dt>Driver limit</dt><dd>Up to {{ order.slot.driver_limit }}</dd></div>
+      <div><dt>Driver limit</dt><dd>Up to {{ order.event.driver_capacity if order.event else order.slot.driver_limit }}</dd></div>
       <div><dt>Private event</dt><dd>{% if order.event_id %}Created{% elif payment_status == 'paid' %}Processing{% else %}Locked until paid{% endif %}</dd></div>
     </dl>
   {% endif %}

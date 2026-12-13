@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='rental-planning.css') }}">{% endblock %}
+{% block content %}
+<div class="rental-admin-page">
+  <header class="rental-page-header">
+    <div>
+      <h2>{{ booking.event.event_name if booking.event else booking.slot.name }}</h2>
+      <p>{{ booking.buyer.first_name }} {{ booking.buyer.last_name }} · {{ booking.slot.slot_date.strftime('%B %-d, %Y') }} · {{ booking.slot.start_time.strftime('%-I:%M %p') }}–{{ booking.slot.end_time.strftime('%-I:%M %p') }}</p>
+    </div>
+    <a class="btn btn-secondary" href="{{ url_for('employee.private_rentals', month=booking.slot.slot_date.strftime('%Y-%m')) }}">Private day availability</a>
+  </header>
+
+  {% if booking.status == 'confirmed' and booking.event and booking.slot.slot_date >= today %}
+    <section class="card rental-planning-card">
+      <h3>Change date</h3>
+      <p>The booking keeps its hours and price. Track Ops emails the buyer and guests after the date is changed.</p>
+      <form class="form-grid" method="post" data-enhanced>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="move">
+        <label>New date <input type="date" name="date" min="{{ today.isoformat() }}" value="{{ booking.slot.slot_date.isoformat() }}" required></label>
+        <button class="btn" type="submit">Save new date</button>
+      </form>
+    </section>
+  {% endif %}
+
+  <section class="card rental-planning-card">
+    <h3>Refund</h3>
+    <p>{{ money(booking.amount_cents) }} · {{ booking.payment_method|title }} · {{ booking.payment_mode|title }}</p>
+    {% if refund %}
+      <p>Status: {{ refund.status|capitalize }}{% if refund.provider_refund_id %} · {{ refund.provider_refund_id }}{% endif %}</p>
+    {% endif %}
+    {% if can_refund and (not refund or refund.status not in ['succeeded', 'failed']) %}
+      <p>A full refund goes back to the original payment. The date stays booked.</p>
+      <form class="form-grid" method="post" data-enhanced>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="action" value="refund">
+        {% if refund %}
+          <input type="hidden" name="confirm" value="yes">
+        {% else %}
+          <label class="rental-checkbox"><input type="checkbox" name="confirm" value="yes" required> Confirm the full refund</label>
+        {% endif %}
+        <button class="btn btn-secondary" type="submit">{{ 'Check refund status' if refund else 'Refund ' ~ money(booking.amount_cents) }}</button>
+      </form>
+    {% elif not refund %}
+      <p>In-app refunds are available for completed Stripe and PayPal payments.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}
