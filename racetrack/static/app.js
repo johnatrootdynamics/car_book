@@ -1,8 +1,8 @@
 function setupEnhancedForms() {
   const forms = document.querySelectorAll("form[data-enhanced]")
   forms.forEach((form) => {
-    form.addEventListener("submit", () => {
-      const submit = form.querySelector("button[type='submit'], input[type='submit']")
+    form.addEventListener("submit", (event) => {
+      const submit = form.querySelector("button[type='submit'], input[type='submit']") || event.submitter
       if (!submit) return
       submit.dataset.originalText = submit.innerText || submit.value
       if (submit.tagName === "BUTTON") submit.innerText = "Saving..."

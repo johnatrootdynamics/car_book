@@ -1,0 +1,44 @@
+{% from 'user/_rental_track_logo.html' import rental_track_logo with context %}
+{% macro event_item(name, track, day, price, detail='', start=none, end=none) %}
+  <article class="driver-rental-card driver-rental-item">
+    <div class="driver-rental-item-heading">
+      {{ rental_track_logo(track) }}
+      <div><h2>{{ name }}</h2><p>{{ track.name }}</p></div>
+      <strong>{{ price }}</strong>
+    </div>
+    <div class="driver-rental-item-details">
+      <time datetime="{{ day.isoformat() }}">{{ day.strftime('%a, %b %-d, %Y') }}{% if start %} · {{ start.strftime('%-I:%M %p') }}{% if end %}–{{ end.strftime('%-I:%M %p') }}{% endif %}{% endif %}</time>
+      {% if detail %}<p>{{ detail }}</p>{% endif %}
+      {% if caller is defined %}{{ caller() }}{% endif %}
+    </div>
+  </article>
+{% endmacro %}
+
+{% macro payment_options(choices, selected, amount) %}
+  {% if amount and choices %}
+    <fieldset class="driver-rental-payment">
+      <legend>Payment</legend>
+      <div class="driver-rental-card">
+        {% for provider, label in choices %}
+          <label class="driver-rental-pay-option">
+            <i class="bi {{ 'bi-paypal' if provider == 'paypal' else 'bi-stripe' if provider == 'stripe' else 'bi-credit-card' }}" aria-hidden="true"></i>
+            <strong>{{ label }}</strong>
+            <input type="radio" name="payment_method" value="{{ provider }}" required{% if provider == selected or (not selected and loop.first) %} checked{% endif %}>
+          </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+  {% elif choices %}
+    <input type="hidden" name="payment_method" value="{{ selected if selected in (choices|map(attribute=0)|list) else choices[0][0] }}">
+  {% endif %}
+{% endmacro %}
+
+{% macro checkout_errors(form) %}
+  {% if form.errors %}
+    <div class="driver-rental-alert" role="alert">
+      <ul>{% for field, errors in form.errors.items() %}{% for error in errors %}
+        <li>{{ form[field].label.text }} — {{ error }}</li>
+      {% endfor %}{% endfor %}</ul>
+    </div>
+  {% endif %}
+{% endmacro %}

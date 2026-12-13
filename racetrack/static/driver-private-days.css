@@ -151,7 +151,7 @@
 .driver-rental-alert { padding: 10px 12px; border-radius: 8px; color: var(--brand-danger); background: var(--brand-danger-soft); }
 
 .driver-rental-cart { grid-template-columns: minmax(0, 1fr) minmax(230px, .58fr); }
-.driver-rental-cart > .driver-rental-section, #private-rental-cart { gap: 14px; }
+.driver-rental-cart > .driver-rental-section, .driver-rental-cart-form { gap: 14px; }
 .driver-rental-item { display: grid; gap: 12px; padding: 14px; }
 .driver-rental-item-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .driver-rental-item-heading > div { flex: 1 1 105px; }
@@ -181,6 +181,14 @@
 .driver-rental-total strong { color: var(--ui-text); font-size: 1.35rem; font-variant-numeric: tabular-nums; }
 .driver-rental-total .btn { justify-content: center; min-height: 44px; text-align: center; }
 .driver-rental-total .btn:disabled { opacity: .55; cursor: not-allowed; }
+.driver-rental-alert ul { margin: 0; padding-inline-start: 1.2em; }
+.event-cart-contact { min-width: 0; overflow-wrap: anywhere; }
+.event-cart-contact p { color: var(--ui-muted); }
+.event-cart-contact-fields { padding: 12px; }
+.event-cart-item-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.event-cart-item-actions label { margin: 0; font-weight: 750; }
+.event-cart-item-actions select { width: auto; min-width: 58px; margin: 0; }
+.event-cart-item-actions .shop-link-button { padding-block: 8px; }
 
 @media (max-width: 1080px) {
   .driver-rental-calendar-layout, .driver-rental-cart { grid-template-columns: 1fr; }

@@ -1,90 +1,82 @@
 {% extends "base.html" %}
+{% from 'user/_event_cart.html' import event_item with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}">{% endblock %}
 {% block content %}
-<section class="shop-shell">
-  <div class="shop-header-card">
-    <div>
-      <p class="shop-eyebrow">Event tickets</p>
-      <h2>Your Cart</h2>
-      <p class="muted-line">Review your tickets, adjust quantities, then move into secure checkout.</p>
-    </div>
-    <div class="inline">
-      <span class="shop-cart-pill"><i class="bi bi-bag-check"></i> {{ cart_count }} {{ 'ticket' if cart_count == 1 else 'tickets' }}</span>
-      <a class="btn btn-secondary btn-sm" href="{{ url_for('user.spectator_events') }}">Continue Shopping</a>
-    </div>
-  </div>
+<div class="driver-rental-page">
+  <header class="driver-rental-section">
+    <a class="driver-rental-back" href="{{ url_for('user.spectator_events') }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> Events</a>
+    <h1>Your cart</h1>
+  </header>
 
   {% if rows or tag_items %}
-    <div class="shop-cart-layout">
-      <div class="shop-cart-items">
+    <div class="driver-rental-cart">
+      <div class="driver-rental-section">
         {% for row in rows %}
-          <article class="shop-cart-item {% if row.expired %}is-expired{% endif %}">
-            <div class="shop-ticket-thumb">
-              <i class="bi bi-ticket-perforated"></i>
+          {% set item = row.item %}
+          {% set admission = item.ticket_type.name if item.ticket_type else 'General admission' %}
+          {% call event_item(item.event.event_name, item.event.track, item.event.event_date,
+            money(row.line) if row.line else 'Free', admission ~ ' · ' ~ (money(row.unit) if row.unit else 'Free') ~ ' per ticket',
+            item.event.event_start_time, item.event.event_end_time) %}
+            <div class="event-cart-item-actions">
+              <form method="post" action="{{ url_for('user.spectator_cart_update', item_id=item.id) }}" class="event-cart-item-actions">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <label for="quantity-{{ item.id }}">Qty</label>
+                <select id="quantity-{{ item.id }}" name="quantity" aria-label="Quantity for {{ admission }}" required {% if row.max_qty <= 0 or row.expired %}disabled{% endif %}>
+                  {% if item.quantity > row.max_qty %}<option value="" selected disabled>{{ item.quantity }}</option>{% endif %}
+                  {% for qty in range(1, row.max_qty + 1) %}<option value="{{ qty }}"{% if item.quantity == qty %} selected{% endif %}>{{ qty }}</option>{% endfor %}
+                </select>
+                <button type="submit" class="btn btn-secondary btn-sm"{% if row.max_qty <= 0 or row.expired %} disabled{% endif %}>Update</button>
+              </form>
+              <form method="post" action="{{ url_for('user.spectator_cart_remove', item_id=item.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="shop-link-button">Remove</button>
+              </form>
             </div>
-            <div class="shop-ticket-main">
-              <div class="row-space">
-                <div>
-                  <h3>{{ row.item.event.event_name }}</h3>
-                  {% if row.expired %}<span class="shop-expired-label"><i class="bi bi-exclamation-circle" aria-hidden="true"></i> Event has passed</span>{% endif %}
-                  <p class="muted-line"><i class="bi bi-geo-alt"></i> {{ row.item.event.track.name }} &middot; {{ row.item.event.track.city }}, {{ row.item.event.track.state }}</p>
-                  <p class="muted-line"><i class="bi {{ 'bi-shop' if row.item.ticket_type.ticket_category == 'vendor' else 'bi-calendar-event' }}"></i> {{ row.item.event.event_date }} &middot; {{ row.item.ticket_type.name }}</p>
-                </div>
-                <strong>{{ money(row.line) }}</strong>
-              </div>
-              <div class="shop-line-controls">
-                <form method="post" action="{{ url_for('user.spectator_cart_update', item_id=row.item.id) }}" class="shop-qty-form">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <label>Qty
-                    <select name="quantity" {% if row.max_qty <= 0 %}disabled{% endif %}>
-                      {% for qty in range(1, row.max_qty + 1) %}
-                        <option value="{{ qty }}" {% if row.item.quantity == qty %}selected{% endif %}>{{ qty }}</option>
-                      {% endfor %}
-                    </select>
-                  </label>
-                  <button type="submit" class="btn btn-secondary btn-sm" {% if row.max_qty <= 0 %}disabled{% endif %}>Update</button>
-                </form>
-                <span class="muted-line">{{ money(row.unit) }} each</span>
-                <form method="post" action="{{ url_for('user.spectator_cart_remove', item_id=row.item.id) }}">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <button type="submit" class="shop-link-button">Remove</button>
-                </form>
-              </div>
-              {% if row.availability.sold_out %}<p class="ticket-capacity-state sold-out"><strong>Sold out.</strong> Remove this ticket to continue.</p>{% elif not row.availability.unlimited %}<p class="ticket-capacity-state"><strong>{{ row.availability.remaining }} remaining</strong></p>{% endif %}
-            </div>
-          </article>
+            {% if row.expired %}
+              <p class="driver-rental-alert">This event has passed.</p>
+            {% elif row.max_qty <= 0 %}
+              <p class="driver-rental-alert">This admission is sold out.</p>
+            {% elif item.quantity > row.max_qty %}
+              <p class="driver-rental-alert">Only {{ row.max_qty }} available. Update the quantity to continue.</p>
+            {% endif %}
+          {% endcall %}
         {% endfor %}
         {% for item in tag_items %}
-          <article class="shop-cart-item">
-            <div class="shop-ticket-thumb"><i class="bi bi-broadcast-pin"></i></div>
-            <div class="shop-ticket-main"><div class="row-space"><div><h3>UHF RFID vehicle tag</h3><p class="muted-line">For {{ item.car.car_year }} {{ item.car.make }} {{ item.car.model }}</p></div><strong>{{ money(tag_unit_cents) }}</strong></div>
-              <div class="shop-line-controls"><span class="muted-line">Quantity 1</span><form method="post" action="{{ url_for('user.rfid_tag_cart_remove', item_id=item.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="shop-link-button">Remove</button></form></div>
+          <article class="driver-rental-card driver-rental-item">
+            <div class="driver-rental-item-heading">
+              <span class="driver-rental-logo"><i class="bi bi-broadcast-pin" aria-hidden="true"></i></span>
+              <div><h2>UHF RFID vehicle tag</h2><p>For {{ item.car.car_year }} {{ item.car.make }} {{ item.car.model }}</p></div>
+              <strong>{{ money(tag_unit_cents) }}</strong>
+            </div>
+            <div class="driver-rental-item-details">
+              <form method="post" action="{{ url_for('user.rfid_tag_cart_remove', item_id=item.id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <button type="submit" class="shop-link-button">Remove</button>
+              </form>
             </div>
           </article>
         {% endfor %}
       </div>
 
-      <aside class="shop-summary-card">
-        <p class="shop-eyebrow">Order summary</p>
-        {% if rows %}<div class="shop-summary-row"><span>Event tickets</span><strong>{{ money(subtotal_cents) }}</strong></div>{% endif %}
-        {% if tag_items %}<div class="shop-summary-row"><span>RFID tags</span><strong>{{ money(tag_subtotal_cents) }}</strong></div>{% endif %}
-        <div class="shop-summary-row"><span>Fees</span><span>Calculated by provider</span></div>
-        <div class="shop-summary-row shop-summary-total"><span>Cart total</span><strong>{{ money(subtotal_cents + tag_subtotal_cents) }}</strong></div>
-        {% if rows and (has_expired or has_unavailable) %}
-          <span class="btn shop-checkout-btn is-disabled" aria-disabled="true">{{ 'Remove expired tickets' if has_expired else 'Update unavailable tickets' }}</span>
-        {% elif rows %}
-          <a class="btn shop-checkout-btn" href="{{ url_for('user.spectator_checkout') }}">Checkout Event Tickets</a>
+      {% set total = subtotal_cents + tag_subtotal_cents %}
+      <aside class="driver-rental-card driver-rental-total" aria-label="Order summary">
+        <div><span>Total</span><strong>{{ money(total) if total else 'Free' }}</strong></div>
+        {% if rows %}
+          {% if has_expired or has_unavailable %}
+            <button class="btn" type="button" disabled>{{ 'Remove expired tickets' if has_expired else 'Update unavailable tickets' }}</button>
+          {% else %}
+            <a class="btn" href="{{ url_for('user.spectator_checkout') }}">Checkout event tickets</a>
+          {% endif %}
         {% endif %}
-        {% if tag_items %}<a class="btn shop-checkout-btn" href="{{ url_for('user.rfid_tag_checkout') }}">Checkout RFID Tags</a>{% endif %}
-        {% if rows and tag_items %}<p class="hint">Event tickets and enterprise RFID tags use separate secure checkouts.</p>{% endif %}
+        {% if tag_items %}<a class="btn{{ ' btn-secondary' if rows else '' }}" href="{{ url_for('user.rfid_tag_checkout') }}">Checkout RFID tags</a>{% endif %}
+        {% if rows and tag_items %}<p class="driver-rental-note">Event tickets and RFID tags are checked out separately.</p>{% endif %}
       </aside>
     </div>
   {% else %}
-    <div class="shop-empty-card">
-      <i class="bi bi-bag"></i>
-      <h3>Your cart is empty</h3>
-      <p class="muted-line">Find an upcoming event and add admission tickets to get started.</p>
-      <a class="btn" href="{{ url_for('user.spectator_events') }}">Browse Events</a>
-    </div>
+    <section class="driver-rental-card driver-rental-empty">
+      <h2>Your cart is empty</h2>
+      <p><a href="{{ url_for('user.spectator_events') }}">Browse events</a> to add tickets.</p>
+    </section>
   {% endif %}
-</section>
+</div>
 {% endblock %}

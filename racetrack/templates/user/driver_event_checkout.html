@@ -1,70 +1,48 @@
 {% extends "base.html" %}
+{% from 'user/_event_cart.html' import event_item, payment_options, checkout_errors with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}">{% endblock %}
 {% block content %}
-<div class="driver-checkout-page">
-  <nav class="driver-checkout-nav checkout-brand-row">
-    <a class="checkout-back-link" href="{{ url_for('user.event_detail', event_id=event.id) }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> Ticket selection</a>
-    <span class="shop-cart-pill"><i class="bi bi-lock" aria-hidden="true"></i> Secure checkout</span>
-  </nav>
-
-  <div class="checkout-steps">
-    <span class="active">Tickets</span><i class="bi bi-chevron-right"></i>
-    <span class="active">Details</span><i class="bi bi-chevron-right"></i>
-    <span>Payment</span><i class="bi bi-chevron-right"></i>
-    <span>Confirmation</span>
-  </div>
-
-  <header class="driver-checkout-header">
-    <div><span class="event-page-kicker">Driver admission</span><h2>Complete checkout</h2><p>Choose the vehicle you’re bringing. It will be attached to your driver admission.</p></div>
+{% set price = '$%.2f'|format(amount_cents / 100) if amount_cents else 'Free' %}
+<div class="driver-rental-page">
+  <header class="driver-rental-section">
+    <a class="driver-rental-back" href="{{ url_for('user.event_detail', event_id=event.id) }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> Event</a>
+    <h1>Your cart</h1>
   </header>
 
-  <div class="checkout-account-card driver-checkout-account">
-    <i class="bi bi-person-check"></i><div><strong>Checking out as {{ current_user.email }}</strong><p class="muted-line">We’ll use your saved driver profile for this order.</p></div>
-  </div>
+  <div class="driver-rental-cart">
+    <div class="driver-rental-section">
+      {{ event_item(event.event_name, event.track, event.event_date, price, 'Driver admission', event.event_start_time, event.event_end_time) }}
+      <form class="driver-rental-section driver-rental-cart-form" id="driver-ticket-checkout" method="post" data-enhanced>
+        {{ form.hidden_tag() }}
+        {{ form.full_name(type='hidden') }}
+        {{ form.email(type='hidden') }}
+        {{ form.phone(type='hidden') }}
+        {{ checkout_errors(form) }}
 
-  <form method="post" class="driver-checkout-layout" data-enhanced>
-    {{ form.hidden_tag() }}
-    {{ form.full_name(type='hidden') }}
-    {{ form.email(type='hidden') }}
-    {{ form.phone(type='hidden') }}
+        <section class="driver-rental-section">
+          <h2 id="checkout-vehicle">Primary vehicle</h2>
+          <div class="driver-rental-card driver-rental-control">
+            <i class="bi bi-car-front-fill" aria-hidden="true"></i>
+            {% if form.car_id.choices|length > 1 %}
+              {{ form.car_id(aria_labelledby='checkout-vehicle') }}
+            {% else %}
+              <input type="hidden" name="car_id" value="{{ form.car_id.choices[0][0] }}">
+              <strong>{{ form.car_id.choices[0][1] }}</strong>
+            {% endif %}
+          </div>
+        </section>
 
-    <section class="card driver-checkout-summary">
-      <div class="driver-checkout-event">
-        <time datetime="{{ event.event_date.isoformat() }}"><span>{{ event.event_date.strftime('%b') }}</span><strong>{{ event.event_date.strftime('%-d') }}</strong><small>{{ event.event_date.strftime('%Y') }}</small></time>
-        <div><span>{{ event.track.name }}</span><h3>{{ event.event_name }}</h3><p><i class="bi bi-geo-alt" aria-hidden="true"></i> {{ event.track.city }}, {{ event.track.state }}{% if event.event_start_time %} · {{ event.event_start_time.strftime('%I:%M %p').lstrip('0') }}{% endif %}</p></div>
-      </div>
-
-      <div class="driver-checkout-vehicle">
-        {{ form.car_id.label }}
-        {{ form.car_id(aria_describedby='driver-vehicle-help', aria_invalid='true' if form.car_id.errors else 'false') }}
-        <p id="driver-vehicle-help" class="muted-line">Select a vehicle from your garage for this event.</p>
-        {% for error in form.car_id.errors %}<p class="error" role="alert">{{ error }}</p>{% endfor %}
-      </div>
-      <dl class="driver-checkout-details">
-        <div><dt><i class="bi bi-ticket-perforated" aria-hidden="true"></i> Driver ticket</dt><dd>${{ '%.2f'|format((amount_cents or 0) / 100) }}</dd></div>
-      </dl>
-
+        {{ payment_options(payment_choices, form.payment_method.data, amount_cents) }}
+      </form>
       {% if not availability.unlimited %}
-        <div class="driver-checkout-capacity"><span><i class="bi bi-people" aria-hidden="true"></i> {{ availability.remaining }} spot{{ '' if availability.remaining == 1 else 's' }} left</span><small>{{ availability.sold }} of {{ availability.capacity }} filled{% if availability.held %} · {{ availability.held }} currently held{% endif %}</small></div>
+        <p class="driver-rental-note">{{ availability.remaining }} driver {{ 'spot' if availability.remaining == 1 else 'spots' }} left.</p>
       {% endif %}
-      <p class="driver-checkout-one-ticket"><i class="bi bi-info-circle" aria-hidden="true"></i> One driver ticket is allowed per driver for this event.</p>
-    </section>
+    </div>
 
-    <section class="card driver-checkout-payment">
-      <header><span>Payment</span><h3>Choose how to pay</h3></header>
-      <div class="driver-payment-options">
-        {% for value, label in payment_choices %}
-          <label class="driver-payment-option provider-{{ value }}">
-            <input type="radio" name="payment_method" value="{{ value }}" {% if form.payment_method.data == value or (not form.payment_method.data and loop.first) %}checked{% endif %}>
-            <span class="driver-provider-icon"><i class="bi {{ 'bi-paypal' if value == 'paypal' else ('bi-stripe' if value == 'stripe' else 'bi-credit-card') }}" aria-hidden="true"></i></span>
-            <span class="driver-provider-copy"><strong>{{ label|replace(' (Test mode)', '') }}</strong><small>{% if value == 'paypal' %}Continue to PayPal{% elif value == 'stripe' %}Pay securely with Stripe{% else %}Track payment method{% endif %}</small></span>
-            {% if 'Test mode' in label %}<span class="driver-payment-test">Test</span>{% endif %}
-            <i class="bi bi-check-circle-fill driver-provider-check" aria-hidden="true"></i>
-          </label>
-        {% endfor %}
-      </div>
-      <button type="submit" class="btn driver-checkout-submit">{% if payment_choices|length == 1 and payment_choices[0][0] == 'paypal' %}Continue to PayPal{% elif payment_choices|length == 1 and payment_choices[0][0] == 'stripe' %}Continue to Stripe{% else %}Continue securely{% endif %} <i class="bi bi-arrow-right" aria-hidden="true"></i></button>
-      <p class="driver-payment-note"><i class="bi bi-lock" aria-hidden="true"></i> Your registration is finalized only after payment is confirmed.</p>
-    </section>
-  </form>
+    <aside class="driver-rental-card driver-rental-total" aria-label="Order summary">
+      <div><span>Total</span><strong>{{ price }}</strong></div>
+      <button form="driver-ticket-checkout" type="submit" class="btn">{{ 'Confirm driver ticket' if not amount_cents else 'Continue to PayPal' if payment_choices|length == 1 and payment_choices[0][0] == 'paypal' else 'Continue to payment' }}</button>
+    </aside>
+  </div>
 </div>
 {% endblock %}

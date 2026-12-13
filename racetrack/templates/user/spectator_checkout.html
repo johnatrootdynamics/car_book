@@ -1,140 +1,60 @@
 {% extends "base.html" %}
+{% from 'user/_event_cart.html' import event_item, payment_options, checkout_errors with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}">{% endblock %}
 {% block content %}
-<section class="checkout-shell">
-  <div class="checkout-main">
-    <div class="checkout-brand-row">
-      <a class="checkout-back-link" href="{{ url_for('user.spectator_cart') }}"><i class="bi bi-chevron-left"></i> Cart</a>
-      <span class="shop-cart-pill"><i class="bi bi-lock"></i> Secure checkout</span>
-    </div>
+{% set signed_in = current_user.is_authenticated and current_user.account_type in ['user', 'vendor'] %}
+{% set price = money(subtotal_cents) if subtotal_cents else 'Free' %}
+<div class="driver-rental-page">
+  <header class="driver-rental-section">
+    <a class="driver-rental-back" href="{{ url_for('user.spectator_cart') }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> Edit cart</a>
+    <h1>Checkout</h1>
+  </header>
 
-    <div class="checkout-steps">
-      <span class="active">Tickets</span>
-      <i class="bi bi-chevron-right"></i>
-      <span class="active">Information</span>
-      <i class="bi bi-chevron-right"></i>
-      <span>Payment</span>
-      <i class="bi bi-chevron-right"></i>
-      <span>Confirmation</span>
-    </div>
+  <div class="driver-rental-cart">
+    <div class="driver-rental-section">
+      {% for row in rows %}
+        {% set item = row.item %}
+        {% set admission = item.ticket_type.name if item.ticket_type else 'General admission' %}
+        {{ event_item(item.event.event_name, item.event.track, item.event.event_date,
+          money(row.line) if row.line else 'Free', admission ~ ' × ' ~ item.quantity, item.event.event_start_time, item.event.event_end_time) }}
+      {% endfor %}
 
-    {% if current_user.is_authenticated and current_user.account_type in ['user', 'vendor'] %}
-      <div class="checkout-account-card">
-        <i class="bi bi-person-check"></i>
-        <div>
-          <strong>Checking out as {{ current_user.email }}</strong>
-          <p class="muted-line">We'll use your saved {{ 'vendor' if current_user.account_type == 'vendor' else 'driver' }} profile details for this order.</p>
-        </div>
-      </div>
-    {% else %}
-      <div class="checkout-account-card checkout-account-highlight">
-        <i class="bi bi-lightning-charge"></i>
-        <div>
-          <strong>Already have a Track Ops account?</strong>
-          <p class="muted-line">Log in for faster checkout, or continue as a guest below.</p>
-        </div>
-        <a class="btn btn-sm" href="{{ url_for('auth.user_login', next=url_for('user.spectator_checkout')) }}">Log In</a>
-      </div>
-    {% endif %}
-
-    <form method="post" class="checkout-form" data-enhanced>
-      {{ form.hidden_tag() }}
-      <section class="checkout-section-card">
-        <div class="checkout-section-head">
-          <span class="checkout-step-number">1</span>
-          <div>
-            <h2>Contact</h2>
-            <p class="muted-line">Your confirmation and gate lookup are tied to this contact information.</p>
-          </div>
-        </div>
-        <div class="form-grid two-col">
-          {% if current_user.is_authenticated and current_user.account_type in ['user', 'vendor'] %}
-            <label>Full Name
-              <input type="text" value="{{ form.full_name.data }}" disabled>
-              {{ form.full_name(type='hidden') }}
-            </label>
-            <label>Email
-              <input type="text" value="{{ form.email.data }}" disabled>
-              {{ form.email(type='hidden') }}
-            </label>
-            <label>Phone
-              <input type="text" value="{{ form.phone.data }}" disabled>
-              {{ form.phone(type='hidden') }}
-            </label>
-          {% else %}
-            <label>Full Name {{ form.full_name(placeholder='Alex Morgan') }}</label>
-            <label>Email {{ form.email(placeholder='alex@example.com') }}</label>
-            <label>Phone {{ form.phone(placeholder='(555) 555-5555') }}</label>
-          {% endif %}
-          {% if has_vendor_tickets %}
-            {% if current_user.is_authenticated and current_user.account_type == 'vendor' %}
-              <label>Vendor Business Name
-                <input type="text" value="{{ current_user.business_name }}" disabled>
-                {{ form.vendor_business_name(type='hidden') }}
-              </label>
-            {% else %}
-              <label>Vendor Business Name {{ form.vendor_business_name(placeholder='Business or organization name', required=true) }}</label>
-            {% endif %}
-          {% endif %}
-        </div>
-        {% if has_vendor_tickets %}<p class="hint"><i class="bi bi-shop" aria-hidden="true"></i> Vendor admission is linked to your reusable business profile.</p>{% endif %}
-        <p class="privacy-collection-note">We use your details to fulfill your order and share relevant information with the event’s track operator. Payment details are handled by the selected provider. See our <a href="{{ url_for('auth.privacy') }}">Privacy Policy</a>.</p>
-      </section>
-
-      <section class="checkout-section-card">
-        <div class="checkout-section-head">
-          <span class="checkout-step-number">2</span>
-          <div>
-            <h2>Payment</h2>
-            <p class="muted-line">Payment is handled by the track's selected provider.</p>
-          </div>
-        </div>
-        <div class="payment-choice-list">
-          {% for value, label in form.payment_method.choices %}
-            <label class="payment-choice-card">
-              <input type="radio" name="payment_method" value="{{ value }}" {% if form.payment_method.data == value or (not form.payment_method.data and loop.first) %}checked{% endif %}>
-              <span>
-                <strong>{{ label }}</strong>
-                {% if value in ['stripe', 'paypal'] %}
-                  <p class="muted-line">Continue to {{ 'Stripe' if value == 'stripe' else 'PayPal' }} to complete payment securely.</p>
-                {% else %}
-                  <p class="muted-line">Use the track's recorded/manual payment workflow.</p>
-                {% endif %}
-              </span>
-            </label>
-          {% endfor %}
-        </div>
-      </section>
-
-      <button type="submit" class="btn checkout-pay-btn">
-        {% if form.payment_method.data in ['stripe', 'paypal'] %}Continue to Payment{% else %}Place Order{% endif %}
-      </button>
-      <p class="hint">By continuing, you agree that tickets are issued for the selected event and buyer email.</p>
-    </form>
-  </div>
-
-  <aside class="checkout-summary">
-    <div class="checkout-summary-card">
-      <div class="row-space">
-        <p class="shop-eyebrow">Order summary</p>
-        <span class="shop-cart-pill">{{ cart_count }} tickets</span>
-      </div>
-      <div class="checkout-summary-items">
-        {% for row in rows %}
-          <div class="checkout-summary-item">
-            <div class="shop-ticket-thumb small"><i class="bi {{ 'bi-shop' if row.item.ticket_type.ticket_category == 'vendor' else 'bi-ticket-perforated' }}"></i></div>
-            <div>
-              <strong>{{ row.item.event.event_name }}</strong>
-              <p class="muted-line">{{ row.item.ticket_type.name }} &middot; Qty {{ row.item.quantity }}</p>
+      <form class="driver-rental-section driver-rental-cart-form" id="spectator-ticket-checkout" method="post" data-enhanced>
+        {{ form.hidden_tag() }}
+        {{ checkout_errors(form) }}
+        <section class="driver-rental-section">
+          <h2>Contact</h2>
+          {% if signed_in %}
+            {{ form.full_name(type='hidden') }}
+            {{ form.email(type='hidden') }}
+            {{ form.phone(type='hidden') }}
+            {% if has_vendor_tickets %}{{ form.vendor_business_name(type='hidden') }}{% endif %}
+            <div class="driver-rental-card driver-rental-control">
+              <i class="bi bi-person-fill" aria-hidden="true"></i>
+              <div class="event-cart-contact">
+                <strong>{{ current_user.business_name if has_vendor_tickets else form.full_name.data }}</strong>
+                <p>{{ form.email.data }}</p>
+              </div>
             </div>
-            <span>{{ money(row.line) }}</span>
-          </div>
-        {% endfor %}
-      </div>
-      <div class="shop-summary-row"><span>Subtotal</span><strong>{{ money(subtotal_cents) }}</strong></div>
-      <div class="shop-summary-row"><span>Processing</span><span>Provider checkout</span></div>
-      <div class="shop-summary-row shop-summary-total"><span>Total</span><strong>{{ money(subtotal_cents) }}</strong></div>
-      <p class="hint">Gate staff can search by order number, name, email, or phone after checkout.</p>
+          {% else %}
+            <div class="driver-rental-card event-cart-contact-fields form-grid two-col">
+              <label>Full name {{ form.full_name(autocomplete='name', required=true) }}</label>
+              <label>Email {{ form.email(type='email', autocomplete='email', required=true) }}</label>
+              <label>Phone {{ form.phone(type='tel', autocomplete='tel', required=true) }}</label>
+            </div>
+            <p class="driver-rental-note">Have an account? <a href="{{ url_for('auth.user_login', next=url_for('user.spectator_checkout')) }}">Log in</a></p>
+          {% endif %}
+          <p class="driver-rental-note">We use your details to fulfill your order and share relevant information with the track. See our <a href="{{ url_for('auth.privacy') }}">Privacy Policy</a>.</p>
+        </section>
+
+        {{ payment_options(form.payment_method.choices, form.payment_method.data, subtotal_cents) }}
+      </form>
     </div>
-  </aside>
-</section>
+
+    <aside class="driver-rental-card driver-rental-total" aria-label="Order summary">
+      <div><span>Total</span><strong>{{ price }}</strong></div>
+      <button form="spectator-ticket-checkout" type="submit" class="btn">{{ 'Continue to payment' if subtotal_cents else 'Place order' }}</button>
+    </aside>
+  </div>
+</div>
 {% endblock %}

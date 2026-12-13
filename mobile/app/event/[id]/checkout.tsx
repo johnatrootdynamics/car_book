@@ -4,8 +4,9 @@ import { SymbolView } from 'expo-symbols';
 import { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Button, Card, Empty, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
-import { eventDate, money } from '@/lib/format';
+import { cartPrice, CheckoutCart, CheckoutFooter, CheckoutItem, CheckoutNotice, CheckoutPayment, CheckoutVehicle } from '@/components/CheckoutCart';
+import { Button, Card, Empty, Hero, Loading, Screen } from '@/components/ui';
+import { timeLabel } from '@/lib/format';
 import { palette } from '@/lib/theme';
 import type { Car, TrackEvent } from '@/lib/types';
 import { useAuth } from '@/providers/AuthProvider';
@@ -117,49 +118,37 @@ export default function DriverCheckoutScreen() {
   </Screen>;
   if (!data) return <Screen><BackButton eventId={eventId} /><Empty title="Checkout unavailable" detail={error || 'Try again in a moment.'} /><Button title="Try again" onPress={load} /></Screen>;
 
-  const remaining = data.event.availability?.driver;
-  const selectedCar = data.cars.find(car => car.id === carId);
-  const selectedMethod = data.payment_methods.find(method => method.provider === provider);
-  return <Screen>
-    <BackButton eventId={eventId} />
-    <Hero eyebrow="Driver admission" title={data.event.name} subtitle={`${eventDate(data.event.date)} · ${data.event.track.name}`} />
-    {notice ? <Notice tone="success" text={notice} /> : null}
-    {error ? <Notice tone="error" text={error} /> : null}
+  const { event, cars, payment_methods: methods } = data;
+  const amount = event.prices.driver;
+  const price = cartPrice(amount);
+  const remaining = event.availability?.driver;
+  const start = event.start_time ? timeLabel(event.start_time) : '';
+  const end = start && event.end_time ? timeLabel(event.end_time) : '';
+  const details = ['Driver admission', end ? `${start}–${end}` : start].filter(Boolean).join(' · ');
+  const payTitle = busy ? 'Preparing checkout…' : amount === 0 ? 'Confirm driver ticket' : provider === 'paypal' ? 'Pay with PayPal' : 'Continue to payment';
 
-    <SectionTitle title="Choose your car" action={!data.cars.length ? <Pressable onPress={() => router.push('/car/new')}><Text style={styles.addCar}>+ Add car</Text></Pressable> : undefined} />
-    {data.cars.length ? <View style={styles.options}>{data.cars.map(car => <Pressable key={car.id} onPress={() => setCarId(car.id)} style={({ pressed }) => [styles.option, carId === car.id && styles.optionSelected, pressed && styles.pressed]}><View style={[styles.carBadge, carId === car.id && styles.carBadgeSelected]}><Text style={[styles.carLetters, carId === car.id && styles.carLettersSelected]}>{car.make.slice(0, 1)}{car.model.slice(0, 1)}</Text></View><View style={styles.optionCopy}><Text style={styles.optionTitle}>{car.label}</Text><Text style={ui.body}>{car.color || 'Color not listed'}</Text></View><Selection selected={carId === car.id} /></Pressable>)}</View> : <Empty title="Add a car first" detail="Every driver ticket is connected to the vehicle you will bring to the event." />}
-
-    <SectionTitle title="Payment method" />
-    {data.payment_methods.length ? <View style={styles.options}>{data.payment_methods.map(method => <Pressable key={method.provider} onPress={() => setProvider(method.provider)} style={({ pressed }) => [styles.option, provider === method.provider && styles.optionSelected, pressed && styles.pressed]}><ProviderMark provider={method.provider} /><View style={styles.optionCopy}><Text style={styles.optionTitle}>{method.label}</Text><Text style={ui.body}>{providerDetail(method.provider, data.event.prices.driver)}</Text></View><Selection selected={provider === method.provider} /></Pressable>)}</View> : <Empty title="Payment is not configured" detail="This track has not enabled a payment method for driver admission yet." />}
-
-    <SectionTitle title="Order summary" />
-    <Card style={styles.summary}>
-      <View style={styles.summaryRow}><Text style={ui.body}>Driver admission</Text><Text style={styles.summaryValue}>{money(data.event.prices.driver)}</Text></View>
-      <View style={styles.summaryRow}><Text style={ui.body}>Driver</Text><Text style={styles.summaryValue}>{data.buyer.name}</Text></View>
-      <View style={styles.summaryRow}><Text style={ui.body}>Vehicle</Text><Text numberOfLines={1} style={styles.summaryValue}>{selectedCar?.label || 'Select a car'}</Text></View>
-      <View style={styles.divider} />
-      <View style={styles.totalRow}><Text style={styles.totalLabel}>Total</Text><Text style={styles.total}>{money(data.event.prices.driver)}</Text></View>
-      <Text style={styles.capacity}>{remaining?.unlimited ? 'Driver capacity is open' : `${remaining?.remaining ?? 0} driver spot${remaining?.remaining === 1 ? '' : 's'} remaining`}</Text>
-    </Card>
-
-    <Button title={busy ? 'Opening secure checkout…' : data.event.prices.driver <= 0 ? 'Confirm free driver ticket' : `Pay ${money(data.event.prices.driver)} with ${selectedMethod?.label || 'provider'}`} onPress={purchase} disabled={busy || !carId || !provider || !data.payment_methods.length} />
-    <Text style={styles.footnote}>One driver ticket per account. Your ticket is issued only after the payment provider confirms the charge.</Text>
-  </Screen>;
+  return <CheckoutCart footer={<CheckoutFooter total={price} error={error}>
+    <Button title={payTitle} onPress={purchase} disabled={busy || !carId || !provider || !methods.length || remaining?.sold_out} />
+  </CheckoutFooter>}>
+    {!router.canGoBack() ? <BackButton eventId={eventId} /> : null}
+    <CheckoutItem name={event.name} track={event.track} date={event.date} details={details} price={price}>
+      {remaining && !remaining.unlimited ? <CheckoutNotice text={`${remaining.remaining ?? 0} driver spots left`} /> : null}
+    </CheckoutItem>
+    {notice ? <CheckoutNotice text={notice} /> : null}
+    <CheckoutVehicle cars={cars} selectedId={carId} onSelect={setCarId} onAdd={() => router.push('/car/new')} busy={busy} />
+    {amount > 0 && methods.length ? <CheckoutPayment methods={methods} provider={provider} onSelect={setProvider} busy={busy} /> : null}
+    {methods.length === 0 ? <Empty title="Payment unavailable" detail="This track has not enabled a payment method for driver admission yet." /> : null}
+  </CheckoutCart>;
 }
 
 function BackButton({ eventId }: { eventId: number }) { return <Pressable accessibilityRole="button" onPress={() => router.canGoBack() ? router.back() : router.replace(`/event/${eventId}`)} style={({ pressed }) => [styles.backButton, pressed && styles.pressed]}><Text style={styles.backArrow}>‹</Text><Text style={styles.backText}>Event</Text></Pressable>; }
-function Selection({ selected }: { selected: boolean }) { return <View style={[styles.radio, selected && styles.radioSelected]}>{selected ? <View style={styles.radioDot} /> : null}</View>; }
-function Notice({ tone, text }: { tone: 'success' | 'error'; text: string }) { return <View style={[styles.notice, tone === 'success' ? styles.successNotice : styles.errorNotice]}><Text style={[styles.noticeText, { color: tone === 'success' ? palette.green : palette.red }]}>{text}</Text></View>; }
-function ProviderMark({ provider }: { provider: string }) { const colors = provider === 'paypal' ? ['#003087', '#009CDE'] : provider === 'stripe' ? ['#635BFF', '#635BFF'] : [palette.green, palette.green]; return <View style={[styles.providerMark, { backgroundColor: colors[0] }]}><Text style={styles.providerLetter}>{provider === 'paypal' ? 'P' : provider === 'stripe' ? 'S' : '✓'}</Text><View style={[styles.providerAccent, { backgroundColor: colors[1] }]} /></View>; }
-function providerDetail(provider: string, amount: number) { if (amount <= 0) return 'No payment is required'; if (provider === 'paypal') return 'Finish securely with PayPal'; if (provider === 'stripe') return 'Credit or debit card via Stripe'; return 'Secure payment provider'; }
-
 const styles = StyleSheet.create({
-  backButton: { alignSelf: 'flex-start', minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 12, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surface, paddingHorizontal: 13 }, backArrow: { color: palette.accent, fontSize: 28, lineHeight: 30, marginTop: -2 }, backText: { color: palette.ink, fontSize: 14, fontWeight: '900' },
-  options: { gap: 10 }, option: { minHeight: 76, borderWidth: 1, borderColor: palette.line, borderRadius: 17, backgroundColor: palette.surface, padding: 13, flexDirection: 'row', alignItems: 'center', gap: 12 }, optionSelected: { borderColor: palette.accent, backgroundColor: palette.accentSoft }, pressed: { opacity: .65 }, optionCopy: { flex: 1 }, optionTitle: { color: palette.ink, fontSize: 15, fontWeight: '900', marginBottom: 2 },
-  carBadge: { width: 47, height: 47, borderRadius: 14, backgroundColor: palette.navy, alignItems: 'center', justifyContent: 'center' }, carBadgeSelected: { backgroundColor: palette.primary }, carLetters: { color: 'white', fontSize: 14, fontWeight: '900' }, carLettersSelected: { color: 'white' },
-  radio: { width: 23, height: 23, borderRadius: 12, borderWidth: 2, borderColor: palette.line, alignItems: 'center', justifyContent: 'center' }, radioSelected: { borderColor: palette.accent }, radioDot: { width: 11, height: 11, borderRadius: 6, backgroundColor: palette.primary },
-  providerMark: { width: 47, height: 47, borderRadius: 14, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }, providerLetter: { color: 'white', fontSize: 21, fontWeight: '900', zIndex: 1 }, providerAccent: { position: 'absolute', height: 9, left: 0, right: 0, bottom: 0 },
-  addCar: { color: palette.accent, fontWeight: '900' }, summary: { gap: 13 }, summaryRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 14 }, summaryValue: { color: palette.ink, fontWeight: '800', maxWidth: '62%', textAlign: 'right' }, divider: { height: 1, backgroundColor: palette.line }, totalRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }, totalLabel: { color: palette.ink, fontSize: 17, fontWeight: '900' }, total: { color: palette.accent, fontSize: 25, fontWeight: '900' }, capacity: { alignSelf: 'flex-start', color: palette.green, backgroundColor: palette.greenSoft, borderRadius: 999, paddingHorizontal: 10, paddingVertical: 6, fontSize: 11, fontWeight: '900' },
-  footnote: { color: palette.muted, textAlign: 'center', fontSize: 11, lineHeight: 17, paddingHorizontal: 18 }, notice: { borderRadius: 14, padding: 14 }, successNotice: { backgroundColor: palette.greenSoft }, errorNotice: { backgroundColor: palette.redSoft }, noticeText: { fontWeight: '800', lineHeight: 20 },
-  successCard: { alignItems: 'center', gap: 10, paddingVertical: 28 }, successIcon: { width: 58, height: 58, borderRadius: 29, backgroundColor: palette.successFill, alignItems: 'center', justifyContent: 'center' }, successTitle: { color: palette.ink, fontSize: 21, fontWeight: '900' }, centerCopy: { color: palette.muted, textAlign: 'center', lineHeight: 20 },
+  backButton: { alignSelf: 'flex-start', minHeight: 40, flexDirection: 'row', alignItems: 'center', gap: 5, borderRadius: 12, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surface, paddingHorizontal: 13 },
+  backArrow: { color: palette.accent, fontSize: 28, lineHeight: 30, marginTop: -2 },
+  backText: { color: palette.ink, fontSize: 14, fontWeight: '900' },
+  pressed: { opacity: .65 },
+  successCard: { alignItems: 'center', gap: 10, paddingVertical: 28 },
+  successIcon: { width: 58, height: 58, borderRadius: 29, backgroundColor: palette.successFill, alignItems: 'center', justifyContent: 'center' },
+  successTitle: { color: palette.ink, fontSize: 21, fontWeight: '900' },
+  centerCopy: { color: palette.muted, textAlign: 'center', lineHeight: 20 },
 });

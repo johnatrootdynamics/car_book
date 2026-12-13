@@ -1,6 +1,6 @@
 {% extends "base.html" %}
-{% from 'user/_rental_track_logo.html' import rental_track_logo with context %}
-{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213') }}">{% endblock %}
+{% from 'user/_event_cart.html' import event_item, payment_options with context %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213-event-cart') }}">{% endblock %}
 {% block content %}
 {% set amount = booking.amount_cents if booking else slot.price_cents %}
 {% set price = money(amount) if amount else 'Free' %}
@@ -14,17 +14,8 @@
 
   <div class="driver-rental-cart">
     <div class="driver-rental-section">
-      <article class="driver-rental-card driver-rental-item">
-        <div class="driver-rental-item-heading">
-          {{ rental_track_logo(track) }}
-          <div><h2>{{ slot.name }}</h2><p>{{ track.name }}</p></div>
-          <strong>{{ price }}</strong>
-        </div>
-        <div class="driver-rental-item-details">
-          <time datetime="{{ slot.slot_date.isoformat() }}">{{ slot.slot_date.strftime('%a, %b %-d, %Y') }}</time>
-          <p>{{ slot.start_time.strftime('%-I:%M %p') }}–{{ slot.end_time.strftime('%-I:%M %p') }} · Up to {{ slot.driver_limit }} {{ 'driver' if slot.driver_limit == 1 else 'drivers' }}</p>
-        </div>
-      </article>
+      {% set detail = slot.start_time.strftime('%-I:%M %p') ~ '–' ~ slot.end_time.strftime('%-I:%M %p') ~ ' · Up to ' ~ slot.driver_limit ~ (' driver' if slot.driver_limit == 1 else ' drivers') %}
+      {{ event_item(slot.name, track, slot.slot_date, price, detail) }}
 
       {% if booking %}
         <section class="driver-rental-section">
@@ -35,7 +26,7 @@
           <p class="driver-rental-note">Your rental time is held while payment is confirmed.</p>
         {% endif %}
       {% else %}
-        <form id="private-rental-cart" class="driver-rental-section" method="post" action="{{ url_for('user.private_rental_book', slot_id=slot.id) }}">
+        <form id="private-rental-cart" class="driver-rental-section driver-rental-cart-form" method="post" action="{{ url_for('user.private_rental_book', slot_id=slot.id) }}">
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           <input type="hidden" name="price_cents" value="{{ slot.price_cents }}">
           <section class="driver-rental-section">
@@ -55,21 +46,8 @@
               {% endif %}
             </div>
           </section>
-          {% if amount and payment_choices %}
-            <fieldset class="driver-rental-payment">
-              <legend>Payment</legend>
-              <div class="driver-rental-card">
-                {% for provider, label in payment_choices %}
-                  <label class="driver-rental-pay-option">
-                    <i class="bi {{ 'bi-paypal' if provider == 'paypal' else 'bi-stripe' if provider == 'stripe' else 'bi-credit-card' }}" aria-hidden="true"></i>
-                    <strong>{{ label }}</strong>
-                    <input type="radio" name="payment_method" value="{{ provider }}" required{% if loop.first %} checked{% endif %}>
-                  </label>
-                {% endfor %}
-              </div>
-            </fieldset>
-          {% elif payment_choices %}
-            <input type="hidden" name="payment_method" value="{{ payment_choices[0][0] }}">
+          {% if payment_choices %}
+            {{ payment_options(payment_choices, none, amount) }}
           {% else %}
             <p class="driver-rental-alert">This track hasn’t set up online payment for this rental.</p>
           {% endif %}
