@@ -208,26 +208,6 @@ function setupDriverClassSearch() {
   })
 }
 
-function setupSidebarToggle() {
-  const toggle = document.querySelector("[data-sidebar-toggle]")
-  const overlay = document.querySelector("[data-sidebar-overlay]")
-  if (!toggle || !overlay) return
-
-  const mobileLayout = window.matchMedia("(max-width: 960px)")
-
-  const closeMobileSidebar = () => document.body.classList.remove("sidebar-open")
-
-  toggle.addEventListener("click", () => {
-    if (mobileLayout.matches) document.body.classList.toggle("sidebar-open")
-  })
-
-  overlay.addEventListener("click", closeMobileSidebar)
-
-  mobileLayout.addEventListener("change", (event) => {
-    if (!event.matches) closeMobileSidebar()
-  })
-}
-
 function setupProfilePhotoUpload() {
   const form = document.querySelector("[data-profile-photo-form]")
   if (!form) return
@@ -495,7 +475,6 @@ document.addEventListener("DOMContentLoaded", () => {
   setupCommunityFeed()
   setupLandingFlow()
   setupDriverClassSearch()
-  setupSidebarToggle()
   setupProfilePhotoUpload()
   setupLiveTrackSearch()
   setupInspectionNameSearch()

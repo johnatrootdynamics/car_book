@@ -189,7 +189,6 @@ body.ui-system { background: var(--ui-canvas); overflow-x: clip; }
 .ui-system .track-live-car.ineligible .track-live-dot { background: var(--brand-danger); }
 
 @media (max-width: 640px) {
-  .ui-system .sidebar-logo { margin-top: 50px; }
   .ui-system .events-page-header { align-items: flex-start; flex-direction: column; }
   .ui-system .mk-nav { gap: 14px; flex-wrap: wrap; }
   .ui-system .mk-links { gap: 14px; flex-wrap: wrap; }
