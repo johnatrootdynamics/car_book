@@ -1,4 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
@@ -27,6 +27,8 @@ const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'nume
 const standardTerms = { start_time: '09:00', end_time: '17:00', price: '2500.00', driver_limit: 20 };
 
 export default function RentalAvailabilityScreen() {
+  const { view } = useLocalSearchParams<{ view?: string }>();
+  const eventCalendar = view === 'events';
   const { account, api } = useAuth();
   const [month, setMonth] = useState(() => dateValue(new Date()).slice(0, 7));
   const [data, setData] = useState<Rentals | null>(null);
@@ -181,10 +183,13 @@ export default function RentalAvailabilityScreen() {
     ]) : undefined} />;
 
   return <Screen>
+    {eventCalendar ? <Stack.Screen options={{ title: 'Event calendar' }} /> : null}
     <Action title="‹ Events" onPress={goBack} />
-    <Text accessibilityRole="header" style={styles.heading}>Private day availability</Text>
-    <Button title="Set availability" onPress={() => openWizard('dates')} disabled={busy} />
-    <Action title="Automatic scheduling" onPress={() => openWizard('rolling')} disabled={busy} />
+    <Text accessibilityRole="header" style={styles.heading}>{eventCalendar ? 'Event calendar' : 'Private day availability'}</Text>
+    {!eventCalendar ? <>
+      <Button title="Set availability" onPress={() => openWizard('dates')} disabled={busy} />
+      <Action title="Automatic scheduling" onPress={() => openWizard('rolling')} disabled={busy} />
+    </> : null}
     {notice ? <Text style={styles.notice} accessibilityLiveRegion="polite">{notice}</Text> : null}
     {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
     {skipped.length ? <Card style={styles.dayCard}>
@@ -228,6 +233,9 @@ export default function RentalAvailabilityScreen() {
 
     <Card style={styles.dayCard}>
       <Text accessibilityRole="header" style={ui.title}>{eventDate(selected)}</Text>
+      {selectedDate && selected >= data.today ? <Action title="Create public event" disabled={busy} onPress={() => router.push({
+        pathname: '/event-planning/new', params: { date: selected },
+      })} /> : null}
       {loading ? <Text style={ui.body}>Loading…</Text> : null}
       {events.map(event => <Text key={event.id} style={ui.body}>{event.name} · Public event</Text>)}
       {rule?.blocked ? <Text style={ui.body}>Closed to private rentals.</Text> : null}

@@ -3,7 +3,7 @@
 <div class="ui-page ui-page-medium">
 <header class="ui-page-header">
   <div><span class="ui-kicker">Event planning</span><h2>{{ title }}</h2><p>Set the date, ticket inventory, pricing, and track layout.</p></div>
-  <a class="btn btn-secondary" href="{{ url_for('employee.events_index') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Events</a>
+  <a class="btn btn-secondary" href="{{ url_for('employee.events_index', month=form.event_date.data.strftime('%Y-%m') if form.event_date.data else none) }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Events</a>
 </header>
 <section class="card narrow event-form-page">
   <form method="post" enctype="multipart/form-data" class="form-grid" {% if closed_rental_day is not defined %}data-enhanced{% endif %}>

@@ -1,11 +1,12 @@
 import * as ImagePicker from 'expo-image-picker';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Alert, Image, PanResponder, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { ChoiceChip, NativeDateTimeField } from '@/components/planning';
 import { Button, Card, Empty, Field, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
+import { dateFromValue, dateValue } from '@/lib/calendar';
 import { confirmRentalReopening } from '@/lib/rentalApproval';
 import { palette } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
@@ -23,6 +24,7 @@ type LayoutMode = 'default' | 'existing' | 'upload' | 'draw';
 type DrawingPadHandle = { exportImage: () => Promise<string | null> };
 
 export default function CreateEventScreen() {
+  const { date: requestedDate } = useLocalSearchParams<{ date?: string }>();
   const { account, api } = useAuth();
   const drawingRef = useRef<DrawingPadHandle>(null);
   const [planning, setPlanning] = useState<Planning | null>(null);
@@ -50,8 +52,11 @@ export default function CreateEventScreen() {
   useEffect(() => {
     if (account?.type !== 'employee' || account.role !== 'office_staff') return;
     api<Planning>('/staff/event-planning').then(body => {
+      const candidate = typeof requestedDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(requestedDate)
+        ? dateFromValue(requestedDate) : null;
       setPlanning(body);
-      setEventDate(dateFromValue(body.defaults.date));
+      setEventDate(candidate && requestedDate && requestedDate >= body.defaults.date && dateValue(candidate) === requestedDate
+        ? candidate : dateFromValue(body.defaults.date));
       setDriverPrice(body.defaults.driver_price.toFixed(2));
       setSpectatorPrice(body.defaults.spectator_price.toFixed(2));
       setVendorPrice(body.defaults.vendor_price.toFixed(2));
@@ -60,7 +65,7 @@ export default function CreateEventScreen() {
       setVendorCapacity(String(body.defaults.vendor_capacity));
       setWaiverId(body.defaults.default_waiver_id);
     }).catch(caught => setLoadingError(caught instanceof Error ? caught.message : 'Unable to load event planning.'));
-  }, [account, api]);
+  }, [account, api, requestedDate]);
 
   if (account?.type !== 'employee' || account.role !== 'office_staff') return <Screen><Empty title="Office staff only" detail="Event creation is available to back-office track staff." /></Screen>;
   if (!planning && !loadingError) return <Loading />;
@@ -219,8 +224,6 @@ const DrawingPad = forwardRef<DrawingPadHandle>(function DrawingPad(_, ref) {
 
 function LabeledField({ label, ...props }: { label: string } & React.ComponentProps<typeof Field>) { return <View style={styles.fieldGroup}><Text style={ui.label}>{label}</Text><Field {...props} /></View>; }
 function startOfToday() { const value = new Date(); value.setHours(0, 0, 0, 0); return value; }
-function dateFromValue(value: string) { const [year, month, day] = value.split('-').map(Number); return new Date(year, month - 1, day, 12); }
-function dateValue(value: Date) { return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, '0')}-${String(value.getDate()).padStart(2, '0')}`; }
 function timeFromValue(value: string) { const [hours, minutes] = value.split(':').map(Number); const result = new Date(); result.setHours(hours, minutes, 0, 0); return result; }
 function timeValue(value: Date) { return `${String(value.getHours()).padStart(2, '0')}:${String(value.getMinutes()).padStart(2, '0')}`; }
 

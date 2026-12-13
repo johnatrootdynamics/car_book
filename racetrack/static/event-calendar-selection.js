@@ -9,6 +9,7 @@ if (calendar) {
   const count = controls.querySelector('[data-calendar-count]')
   const error = controls.querySelector('[data-calendar-error]')
   const actions = [...controls.querySelectorAll('button[type="submit"]')]
+  const createPublic = controls.querySelector('[data-calendar-create-public]')
   const reopen = controls.querySelector('[data-calendar-reopen]')
   const closedDates = new Set(JSON.parse(calendar.dataset.reopenableDates))
   const links = [...calendar.querySelectorAll('nav a')].map(link => [link, link.href])
@@ -44,6 +45,9 @@ if (calendar) {
     count.textContent = `${displayed.size} ${displayed.size === 1 ? 'date' : 'dates'} selected`
     clear.disabled = !displayed.size
     for (const action of actions) action.disabled = !displayed.size
+    const canCreatePublic = displayed.size === 1 && dates >= calendar.dataset.calendarToday
+    createPublic.hidden = !canCreatePublic
+    createPublic.disabled = !canCreatePublic
     const canReopen = [...displayed].some(day => closedDates.has(day))
     reopen.hidden = !canReopen
     reopen.disabled = !canReopen
@@ -51,9 +55,9 @@ if (calendar) {
       const chosen = selecting && displayed.has(cell.dataset.calendarDate)
       const button = cell.querySelector('[data-calendar-day-button]')
       cell.classList.toggle('is-chosen', chosen)
-      button.hidden = !selecting
+      button.hidden = false
       button.setAttribute('aria-pressed', String(chosen))
-      cell.querySelector('time').hidden = selecting
+      cell.querySelector('time').hidden = true
       cell.querySelector('.rental-day-slots').toggleAttribute('inert', selecting)
     }
     for (const [link, original] of links) {
@@ -106,9 +110,10 @@ if (calendar) {
   clear.addEventListener('click', reset)
 
   grid.addEventListener('click', event => {
-    if (!selecting) return
     const cell = event.target.closest('[data-calendar-date]')
     if (!cell) return
+    if (!selecting && !event.target.closest('[data-calendar-day-button]')) return
+    selecting = true
     event.preventDefault()
     if (suppressClick && event.detail) return
     const day = cell.dataset.calendarDate

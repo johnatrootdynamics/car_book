@@ -827,6 +827,33 @@ class MobilePrivateRentalsTest(unittest.TestCase):
                 slot = db.session.get(PrivateRentalSlot, auto_id)
                 self.assertEqual((slot.is_active, slot.automatic, slot.price_cents), (True, False, 15000))
 
+    def test_calendar_prefills_public_event_for_one_upcoming_date(self):
+        day = self.today + timedelta(days=14)
+        origin = "https://localhost"
+        calendar = f"/employee/events?month={day:%Y-%m}"
+        route = f"/employee/events/calendar-actions?month={day:%Y-%m}"
+        with self.client.session_transaction(base_url=origin) as session:
+            session.update(self.staff_web_session)
+        page = self.client.get(calendar, base_url=origin)
+        self.assertIn(b"Create public event", page.data)
+        token = PageMarkup(page.get_data(as_text=True)).csrf_token
+
+        def start_event(dates):
+            return self.client.post(route, base_url=origin, headers={"Referer": origin + calendar}, data={
+                "csrf_token": token, "action": "create-public", "dates": dates,
+            })
+
+        valid = start_event(day.isoformat())
+        self.assertEqual(valid.location, f"/employee/events/new?date={day}")
+        form = self.client.get(valid.location, base_url=origin)
+        self.assertEqual(form.status_code, 200)
+        self.assertRegex(form.get_data(as_text=True), rf'<input[^>]*name="event_date"[^>]*value="{day}"')
+        self.assertIn(b'<option selected value="public">Public event</option>', form.data)
+        self.assertEqual(start_event(f"{day},{day + timedelta(days=1)}").location, calendar)
+        self.assertEqual(start_event((self.today - timedelta(days=1)).isoformat()).location, calendar)
+        rentals = self.client.get(f"/employee/private-rentals?month={day:%Y-%m}&day={day}", base_url=origin)
+        self.assertIn(f'href="/employee/events/new?date={day}"'.encode(), rentals.data)
+
     def test_calendar_selection_prefills_wizard_and_reopens_only_selected_dates(self):
         first = (self.today + timedelta(days=91)).replace(day=10)
         second = first + timedelta(days=1)

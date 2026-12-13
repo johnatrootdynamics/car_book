@@ -29,22 +29,23 @@
   box-shadow: inset 0 0 0 2px var(--ui-primary);
 }
 
-.calendar-day-select {
+.ui-system .unified-calendar-grid .calendar-day-select {
   display: inline-grid;
   place-items: center;
   min-width: 34px;
   min-height: 34px;
-  background: var(--ui-surface);
-  border: 1px solid var(--ui-border);
+  background: transparent;
+  border: 1px solid transparent;
   border-radius: 7px;
   color: var(--ui-text);
   font: inherit;
   font-weight: 750;
   cursor: pointer;
-  touch-action: none;
 }
 
-.calendar-day-select[aria-pressed="true"] { background: var(--ui-primary); color: #fff; border-color: var(--ui-primary); }
+[data-event-calendar].is-selecting .calendar-day-select { touch-action: none; }
+.ui-system .unified-calendar-grid .calendar-day-select:hover { border-color: var(--ui-border); background: var(--ui-surface-soft); }
+.ui-system .unified-calendar-grid :is(.calendar-day-select[aria-pressed="true"], .is-today > .calendar-day-select) { background: var(--ui-primary); color: #fff; border-color: var(--ui-primary); }
 .calendar-day-select:focus-visible { outline: 2px solid var(--brand-accent); outline-offset: 2px; }
 .unified-calendar-item.is-closed { opacity: .8; }
 

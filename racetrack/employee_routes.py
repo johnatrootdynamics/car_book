@@ -759,10 +759,11 @@ def events_index():
         return guard
     track = Track.query.get_or_404(active_track_id())
     refresh_rental_calendar(track.id)
+    today = rental_today()
     upcoming_events = (
         Event.query.filter(
             Event.track_id == active_track_id(),
-            Event.event_date >= date.today(),
+            Event.event_date >= today,
         )
         .order_by(Event.event_date.asc())
         .all()
@@ -770,7 +771,7 @@ def events_index():
     past_events = (
         Event.query.filter(
             Event.track_id == active_track_id(),
-            Event.event_date < date.today(),
+            Event.event_date < today,
         )
         .order_by(Event.event_date.desc())
         .all()
@@ -783,7 +784,7 @@ def events_index():
         .all()
     )
     signup_counts = {event_id: count for event_id, count in signup_counts_raw}
-    calendar = rental_month_context(request.args.get("month"))
+    calendar = rental_month_context(request.args.get("month"), today=today)
     calendar_events = Event.query.filter(
         Event.track_id == active_track_id(),
         Event.event_date >= calendar["range_start"],
@@ -808,7 +809,7 @@ def events_index():
         })
     can_select = has_office_access()
     overrides = rental_policy_payload(track.id, calendar["month_value"])["overrides"] if can_select else {}
-    reopenable_dates = closed_rental_dates(track.id, rental_today()) if can_select else []
+    reopenable_dates = closed_rental_dates(track.id, today) if can_select else []
     return render_template(
         "employee/events_index.html",
         track=track,
@@ -820,7 +821,7 @@ def events_index():
         calendar_bulk_select=can_select,
         calendar_closed_dates={day for day, rule in overrides.items() if rule["blocked"]},
         calendar_reopenable_dates=reopenable_dates,
-        today=date.today(),
+        today=today,
     )
 
 
@@ -889,6 +890,11 @@ def events_calendar_actions():
         flash(f"Select 1 to {MAX_RENTAL_BATCH_DAYS} dates on the calendar.", "error")
         return redirect(back)
     action = request.form.get("action")
+    if action == "create-public":
+        if len(dates) != 1 or dates[0] < rental_today():
+            flash("Select one upcoming date to create a public event.", "error")
+            return redirect(back)
+        return redirect(url_for("employee.event_new", date=dates[0].isoformat()))
     if action == "reopen":
         try:
             reopened = reopen_rental_dates(track_id, dates)
@@ -2325,6 +2331,12 @@ def event_new():
         (layout.id, layout.name) for layout in layouts
     ]
     if request.method == "GET":
+        calendar_date = request.args.get("date")
+        if calendar_date:
+            try:
+                form.event_date.data = rental_date(calendar_date, max_days=None)
+            except RentalInviteError:
+                flash("Choose an upcoming event date.", "info")
         form.driver_price.data = Decimal("0.00")
         form.spectator_price.data = Decimal("25.00")
         form.vendor_price.data = Decimal("100.00")

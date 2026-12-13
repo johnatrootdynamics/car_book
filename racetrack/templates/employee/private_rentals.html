@@ -83,6 +83,7 @@
 
     <section class="card rental-planning-card rental-date-panel" id="rental-day">
       <h3><time datetime="{{ day_iso }}">{{ selected_day.strftime('%A, %B %-d') }}</time></h3>
+      {% if future %}<div class="rental-rule-actions rental-day-actions"><a class="btn btn-sm" href="{{ url_for('employee.event_new', date=day_iso) }}">Create public event</a></div>{% endif %}
       {% for slot in selected_slots %}
         {% set booking = bookings_by_slot.get(slot.id) %}
         <article class="rental-session-row">
