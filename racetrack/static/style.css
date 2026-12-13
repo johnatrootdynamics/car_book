@@ -58,7 +58,7 @@ body {
 .container { width: min(1100px, 92vw); margin: 0 auto; }
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar-toggle {
-  display: inline-block;
+  display: none;
   position: fixed;
   top: 12px;
   left: 276px;
@@ -167,20 +167,9 @@ body {
 .main-content-wrap { flex: 1; min-width: 0; }
 .main-content { padding: 64px 0 38px; }
 
-body.sidebar-collapsed .sidebar {
-  transform: translateX(-100%);
-}
-
-body.sidebar-collapsed .main-content-wrap {
-  width: 100%;
-}
-
-body.sidebar-collapsed .sidebar-toggle {
-  left: 12px;
-}
-
 @media (max-width: 960px) {
   .sidebar-toggle {
+    display: inline-flex;
     left: 12px;
   }
 
@@ -2327,7 +2316,6 @@ button, input, select, textarea { font: inherit; }
 .subbrand { margin-top: 1px; color: var(--brand-accent); }
 
 .sidebar-toggle {
-  display: inline-flex;
   align-items: center;
   gap: 7px;
   min-height: 40px;
@@ -3045,8 +3033,6 @@ body:not(.mk-body) {
   background: var(--ui-surface-soft);
   box-shadow: 0 3px 9px rgba(24, 34, 52, .1);
 }
-
-body.sidebar-collapsed .sidebar-toggle { left: 12px; }
 
 .brand { font-size: 1.04rem; font-weight: 750; }
 .subbrand { font-size: .72rem; }
@@ -8289,6 +8275,10 @@ button.rental-slot-pill.selected { outline: 2px solid var(--ui-primary); outline
 }
 .waiver-sign-frame iframe { width: 100%; height: 100%; border: 0; }
 
+@media (width > 960px) {
+  .ui-system:not(.public-shell) .ui-content { padding-top: 28px; }
+}
+
 @media (max-width: 960px) {
   .ui-system .ui-content { padding-top: 62px; }
   .ui-detail-grid { grid-template-columns: 1fr; }
@@ -9326,11 +9316,6 @@ button.rental-slot-pill.selected { outline: 2px solid var(--ui-primary); outline
 }
 
 /* Driver-facing workspace polish */
-@media (min-width: 961px) {
-  .account-driver .sidebar-toggle { display: none; }
-  .account-driver .ui-content { padding-top: 28px; }
-}
-
 .account-driver .ui-content { row-gap: 16px; }
 .account-driver :is(.ui-page-header, .rental-driver-header) { border-radius: 14px; }
 .account-driver :is(.ui-page-header, .rental-driver-header) :is(h1, h2) { font-size: clamp(1.25rem, 2.2vw, 1.58rem); }
@@ -9676,8 +9661,6 @@ button.rental-slot-pill.selected { outline: 2px solid var(--ui-primary); outline
 .community-connections-card > .community-rail-empty { margin-top: 10px; }
 
 @media (max-width: 960px) {
-  .account-driver .sidebar-toggle { display: inline-flex; }
-  .account-driver .ui-content { padding-top: 62px; }
   .ui-system.account-driver .community-tabs { top: 58px; }
 }
 

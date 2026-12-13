@@ -213,24 +213,18 @@ function setupSidebarToggle() {
   const overlay = document.querySelector("[data-sidebar-overlay]")
   if (!toggle || !overlay) return
 
-  const isMobile = () => window.innerWidth <= 960
+  const mobileLayout = window.matchMedia("(max-width: 960px)")
 
   const closeMobileSidebar = () => document.body.classList.remove("sidebar-open")
 
   toggle.addEventListener("click", () => {
-    if (isMobile()) {
-      document.body.classList.toggle("sidebar-open")
-      document.body.classList.remove("sidebar-collapsed")
-    } else {
-      document.body.classList.toggle("sidebar-collapsed")
-      document.body.classList.remove("sidebar-open")
-    }
+    if (mobileLayout.matches) document.body.classList.toggle("sidebar-open")
   })
 
   overlay.addEventListener("click", closeMobileSidebar)
 
-  window.addEventListener("resize", () => {
-    if (!isMobile()) document.body.classList.remove("sidebar-open")
+  mobileLayout.addEventListener("change", (event) => {
+    if (!event.matches) closeMobileSidebar()
   })
 }
 
