@@ -48,8 +48,9 @@ async function saveRefreshToken(value: string | null) {
 async function parseResponse(response: Response) {
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    const error = new Error(body.message || 'Something went wrong.') as Error & { code?: string };
+    const error = new Error(body.message || 'Something went wrong.') as Error & { code?: string; details?: unknown };
     error.code = body.error;
+    error.details = body.details;
     throw error;
   }
   return body;

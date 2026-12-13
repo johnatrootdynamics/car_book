@@ -6,6 +6,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { ChoiceChip, NativeDateTimeField } from '@/components/planning';
 import { Button, Card, Empty, Field, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
+import { confirmRentalReopening } from '@/lib/rentalApproval';
 import { palette } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
 
@@ -93,7 +94,7 @@ export default function CreateEventScreen() {
     if (target === 'layout') setLayoutImage(choice); else setThumbnail(choice);
   };
 
-  const submit = async () => {
+  const submit = async (approvedClosedDates: string[] = []) => {
     setSaving(true); setError('');
     try {
       let drawingImage: string | null = null;
@@ -116,6 +117,7 @@ export default function CreateEventScreen() {
         layout_name: layoutName,
         layout_image: layoutMode === 'draw' ? drawingImage : layoutImage?.dataUrl,
         thumbnail_image: thumbnail?.dataUrl,
+        approved_closed_dates: approvedClosedDates,
       };
       const result = await api<{ created: 'event' | 'rental_slot'; event?: { id: number }; slot?: { id: number } }>('/staff/events', { method: 'POST', body: JSON.stringify(body) });
       if (result.created === 'event' && result.event) {
@@ -126,7 +128,9 @@ export default function CreateEventScreen() {
         router.replace('/event-planning/rentals');
       }
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Unable to create the event.');
+      if (!confirmRentalReopening(caught, submit)) {
+        setError(caught instanceof Error ? caught.message : 'Unable to create the event.');
+      }
     } finally { setSaving(false); }
   };
 
@@ -184,7 +188,7 @@ export default function CreateEventScreen() {
     </> : null}
 
     {error ? <View style={styles.errorBox}><Text style={styles.errorText}>{error}</Text></View> : null}
-    <Button title={saving ? eventType === 'public' ? 'Creating event…' : 'Publishing rental…' : eventType === 'public' ? 'Create event' : 'Publish rental availability'} onPress={submit} disabled={saving || (eventType === 'public' && !activeWaivers.length)} />
+    <Button title={saving ? eventType === 'public' ? 'Creating event…' : 'Publishing rental…' : eventType === 'public' ? 'Create event' : 'Publish rental availability'} onPress={() => submit()} disabled={saving || (eventType === 'public' && !activeWaivers.length)} />
   </Screen>;
 }
 

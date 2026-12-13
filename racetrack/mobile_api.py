@@ -114,7 +114,8 @@ from .services.ticket_service import (
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states
 from .services.rental_calendar_service import (
-    customer_rental_slots, lock_rental_track, office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date,
+    RentalScheduleApprovalRequired, create_private_opening, customer_rental_slots, lock_rental_track,
+    office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date, reopen_rental_dates,
     rental_day_is_unavailable, rental_policy_payload, reschedule_private_day, save_rental_override, save_rental_policy,
     save_rental_schedule,
 )
@@ -135,8 +136,6 @@ from .services.rental_service import (
     publish_rental_availability,
     rental_invite_open,
     rental_month_context,
-    slot_conflicts_with_event,
-    slot_conflicts_with_slot,
 )
 from .services.rental_invite_service import (
     find_private_rental_guests,
@@ -614,6 +613,15 @@ def _delete_mobile_account(account):
 
 def _json_error(message, status=400, code=None):
     return jsonify({"error": code or "request_failed", "message": message}), status
+
+
+def _rental_approval_error(error):
+    return jsonify({"error": error.code, "message": str(error), "details": {"closed_dates": error.closed_dates}}), error.status
+
+
+def _approved_rental_dates(body):
+    dates = body.get("approved_closed_dates") if isinstance(body, dict) else None
+    return dates if isinstance(dates, list) else ()
 
 
 def mobile_login_required(*allowed_types, allow_password_change=False):
@@ -4605,31 +4613,16 @@ def staff_event_create():
 
     track_id = g.mobile_user.track_id
     if event_type == "private":
-        db.session.query(Track).filter(Track.id == track_id).with_for_update().one()
-        conflicting_slot = slot_conflicts_with_slot(
-            track_id, event_date, start_time, end_time
-        )
-        conflicting_event = slot_conflicts_with_event(
-            track_id, event_date, start_time, end_time
-        )
-        if conflicting_slot or conflicting_event:
-            conflict_name = conflicting_event.event_name if conflicting_event else "another private rental"
-            return _json_error(
-                f"That rental overlaps {conflict_name}.", 409, "rental_conflict"
-            )
-        slot = PrivateRentalSlot(
-            track_id=track_id,
-            name=name[:120],
-            slot_date=event_date,
-            start_time=start_time,
-            end_time=end_time,
-            price_cents=driver_price,
-            driver_limit=driver_capacity,
-            created_by_employee_id=g.mobile_user.id,
-        )
-        db.session.add(slot)
         try:
-            db.session.commit()
+            slot = create_private_opening(
+                track_id, event_date, name=name, start_time=start_time, end_time=end_time,
+                price_cents=driver_price, driver_limit=driver_capacity,
+                created_by_employee_id=g.mobile_user.id, approved_closed_dates=_approved_rental_dates(body),
+            )
+        except RentalScheduleApprovalRequired as approval:
+            return _rental_approval_error(approval)
+        except RentalInviteError as error:
+            return _json_error(str(error), error.status, error.code)
         except IntegrityError:
             db.session.rollback()
             return _json_error("That exact rental slot already exists.", 409, "duplicate_slot")
@@ -4868,10 +4861,14 @@ def staff_rental_schedule():
     guard = _mobile_office_guard()
     if guard:
         return guard
+    body = request.get_json(silent=True)
     try:
         result = save_rental_schedule(
-            g.mobile_user.track_id, request.get_json(silent=True), created_by_employee_id=g.mobile_user.id,
+            g.mobile_user.track_id, body, created_by_employee_id=g.mobile_user.id,
+            approved_closed_dates=_approved_rental_dates(body),
         )
+    except RentalScheduleApprovalRequired as approval:
+        return _rental_approval_error(approval)
     except RentalInviteError as error:
         return _json_error(str(error), error.status, error.code)
     except (IntegrityError, OperationalError) as error:
@@ -4893,8 +4890,12 @@ def staff_rental_override():
     if not isinstance(body, dict):
         return _json_error("Choose a date and an availability option.", 400, "invalid_override")
     try:
-        day = rental_date(body.get("date"))
-        save_rental_override(g.mobile_user.track_id, day, body.get("action"), body)
+        if body.get("action") == "reopen":
+            day = rental_date(body.get("date"), max_days=None)
+            reopen_rental_dates(g.mobile_user.track_id, [day])
+        else:
+            day = rental_date(body.get("date"))
+            save_rental_override(g.mobile_user.track_id, day, body.get("action"), body)
     except RentalInviteError as error:
         return _json_error(str(error), error.status, error.code)
     return jsonify(_staff_rental_payload(day.strftime("%Y-%m")))

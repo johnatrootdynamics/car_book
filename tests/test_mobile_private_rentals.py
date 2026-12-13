@@ -753,17 +753,88 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         rental_calendar = f"/employee/private-rentals?month={first:%Y-%m}"
         page = self.client.get(rental_calendar, base_url=origin)
         self.assertIn(b"Reopen closed dates (2)", page.data)
-        reopened = self.client.post(f"/employee/private-rentals/reopen-dates?month={first:%Y-%m}", base_url=origin,
-                                    headers={"Referer": origin + rental_calendar},
-                                    data={"csrf_token": csrf_token, "date": [first.isoformat()]}, follow_redirects=True)
+        reopened = self.client.post(route, base_url=origin, headers=headers,
+                                    data={**selected, "action": "reopen"}, follow_redirects=True)
         self.assertIn(b"Reopened private availability on 1 date.", reopened.data)
-        self.assertIn(b"Reopen closed dates (1)", reopened.data)
+        self.assertIn(b"Reopen closed dates (1)", self.client.get(rental_calendar, base_url=origin).data)
         driver = self.client.get(listings, headers=self.driver_headers)
         self.assertEqual(sum(row["date"] == first.isoformat() for row in driver.json["rentals"]), 2)
         self.assertFalse(any(row["date"] == third.isoformat() for row in driver.json["rentals"]))
         with self.app.app_context():
             rule = db.session.get(PrivateRentalDateOverride, (self.track_id, first))
             self.assertEqual((rule.blocked, rule.start_time, rule.price_cents), (False, time(10), 18000))
+
+    def test_web_schedule_requires_approval_and_keeps_unschedulable_dates_closed(self):
+        today = self.today + timedelta(days=88)
+        first, conflict, public_day = [today + timedelta(days=offset) for offset in range(3)]
+        with self.app.app_context():
+            db.session.add(PrivateRentalPolicy(track_id=self.track_id, enabled=True, booking_days=4,
+                                               start_time=time(9), end_time=time(17), price_cents=25000, driver_limit=10))
+            automatic = self.slot("Prior automatic opening", 88, active=False)
+            automatic.automatic = True
+            automatic.end_time = time(17)
+            slot_id = automatic.id
+            self.slot("Existing manual opening", 89, hour=13)
+            db.session.add(Event(track_id=self.track_id, event_date=public_day, event_name="Public race"))
+            db.session.add_all([PrivateRentalDateOverride(track_id=self.track_id, date=day, blocked=True)
+                                for day in (first, conflict, public_day)])
+            db.session.commit()
+
+        origin = "https://localhost"
+        path = f"/employee/private-rentals/schedule?month={first:%Y-%m}"
+        with self.client.session_transaction(base_url=origin) as session:
+            session.update(self.staff_web_session)
+        with patch("racetrack.services.rental_calendar_service.rental_today", return_value=today):
+            page = self.client.get(path, base_url=origin)
+            fields = {
+                "csrf_token": PageMarkup(page.get_data(as_text=True)).csrf_token,
+                "schedule": json.dumps({"mode": "dates", "dates": [day.isoformat() for day in (first, conflict, public_day)],
+                                        "sessions": [{"start_time": "09:00", "end_time": "17:00",
+                                                      "price": "195.00", "driver_limit": 12}]}),
+            }
+            headers = {"Referer": origin + path}
+            warning = self.client.post(path, base_url=origin, headers=headers, data=fields)
+            self.assertIn(b"Some dates are closed", warning.data)
+            self.assertIn(f'name="approved_date" value="{first}"'.encode(), warning.data)
+            self.assertNotIn(f'name="approved_date" value="{public_day}"'.encode(), warning.data)
+            edited = self.client.post(path, base_url=origin, headers=headers, data={**fields, "intent": "edit"})
+            self.assertIn(b"data-rental-wizard", edited.data)
+            self.assertIn(b"195.00", edited.data)
+            partial = self.client.post(path, base_url=origin, headers=headers,
+                                       data={**fields, "intent": "reopen", "approved_date": first.isoformat()})
+            self.assertIn(b"Some dates are closed", partial.data)
+            with self.app.app_context():
+                self.assertTrue(db.session.get(PrivateRentalDateOverride, (self.track_id, first)).blocked)
+                self.assertFalse(db.session.get(PrivateRentalSlot, slot_id).is_active)
+            result = self.client.post(path, base_url=origin, headers=headers, data={
+                **fields, "intent": "reopen", "approved_date": [first.isoformat(), conflict.isoformat()],
+            })
+            self.assertIn(b"1 opening added", result.data)
+            self.assertIn(b"Reopened private availability on 1 date.", result.data)
+            self.assertIn(b"2 openings skipped", result.data)
+            with self.app.app_context():
+                slot = db.session.get(PrivateRentalSlot, slot_id)
+                self.assertEqual((slot.automatic, slot.is_active, slot.price_cents, slot.driver_limit), (False, True, 19500, 12))
+                self.assertIsNone(db.session.get(PrivateRentalDateOverride, (self.track_id, first)))
+                self.assertTrue(db.session.get(PrivateRentalDateOverride, (self.track_id, conflict)).blocked)
+                self.assertTrue(db.session.get(PrivateRentalDateOverride, (self.track_id, public_day)).blocked)
+
+    def test_mobile_create_private_event_requires_explicit_approval(self):
+        day = self.today + timedelta(days=85)
+        with self.app.app_context():
+            db.session.add(PrivateRentalDateOverride(track_id=self.track_id, date=day, blocked=True))
+            db.session.commit()
+        body = {"event_type": "private", "name": "Private afternoon", "date": day.isoformat(),
+                "start_time": "13:00", "end_time": "16:00", "driver_price": 200, "driver_capacity": 10}
+        route = "/api/v1/mobile/staff/events"
+        warning = self.client.post(route, headers=self.staff_headers, json=body)
+        self.assertEqual(warning.status_code, 409, warning.json)
+        self.assertEqual(warning.json["details"]["closed_dates"], [day.isoformat()])
+        saved = self.client.post(route, headers=self.staff_headers, json={**body, "approved_closed_dates": [day.isoformat()]})
+        self.assertEqual(saved.status_code, 201, saved.json)
+        self.assertEqual((saved.json["slot"]["name"], saved.json["slot"]["price"]), (body["name"], 200.0))
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(PrivateRentalDateOverride, (self.track_id, day)))
 
     def test_reopening_automatic_dates_restores_hours_around_public_events(self):
         today = self.today + timedelta(days=90)

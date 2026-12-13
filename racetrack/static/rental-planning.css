@@ -83,6 +83,8 @@
 .rental-wizard-fields legend { padding: 0 4px; color: var(--ui-muted); font-weight: 700; }
 .rental-wizard-error { margin: 0; color: var(--brand-danger); }
 .rental-wizard-card > .btn { justify-self: start; }
+.rental-approval-dates { margin: 0; padding-inline-start: 20px; column-width: 150px; }
+.rental-approval-dates li { padding-block: 3px; }
 .rental-disable-automatic { margin: 12px 0; }
 
 @media (max-width: 1050px) {

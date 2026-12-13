@@ -125,7 +125,10 @@
           </div>
         </form>
       {% elif future and selected_rule and selected_rule.blocked %}
-        {{ date_action('reopen', 'Reopen date') }}
+        <div class="rental-rule-actions rental-day-actions">
+          <a class="btn btn-secondary btn-sm" href="{{ url_for('employee.private_rental_schedule', month=calendar.month_value, day=day_iso) }}">Add sessions</a>
+          {{ date_action('reopen', 'Reopen date') }}
+        </div>
       {% elif future and (not selected_event or selected_event.event_type == 'private') %}
         <div class="rental-rule-actions rental-day-actions">
           <a class="btn btn-secondary btn-sm" href="{{ url_for('employee.private_rental_schedule', month=calendar.month_value, day=day_iso) }}">Add sessions</a>

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='rental-planning.css', v='20261213-schedule') }}">{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='rental-planning.css', v='20261213-reopen-consent') }}">{% endblock %}
 {% block content %}
 <div class="rental-admin-page rental-wizard">
   <header class="rental-page-header">
@@ -12,6 +12,7 @@
   {% if result %}
     <section class="card rental-planning-card rental-wizard-card">
       <h3>{{ result.added }} {{ 'opening added' if result.added == 1 else 'openings added' }}</h3>
+      {% if result.reopened %}<p>Reopened private availability on {{ result.reopened }} {{ 'date' if result.reopened == 1 else 'dates' }}.</p>{% endif %}
       <details>
         <summary>{{ result.skipped|length }} {{ 'opening' if result.skipped|length == 1 else 'openings' }} skipped</summary>
         <ul>
@@ -23,6 +24,23 @@
       </details>
       <a class="btn" href="{{ url_for('employee.private_rentals', month=result.first_date[:7], day=result.first_date) }}">View calendar</a>
     </section>
+  {% elif closed_dates %}
+    <form class="card rental-planning-card rental-wizard-card" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="schedule" value='{{ draft|tojson }}'>
+      <h3>{{ 'This date is closed to private rentals' if closed_dates|length == 1 else 'Some dates are closed to private rentals' }}</h3>
+      <p class="rental-day-note">Reopen these dates and save your slots. A date stays closed if none of its new slots can be added.</p>
+      <ul class="rental-approval-dates">
+        {% for day in closed_dates %}
+          <li><time datetime="{{ day.isoformat() }}">{{ day.strftime('%a, %b %-d, %Y') }}</time></li>
+        {% endfor %}
+      </ul>
+      {% for day in closed_dates %}<input type="hidden" name="approved_date" value="{{ day.isoformat() }}">{% endfor %}
+      <div class="rental-rule-actions">
+        <button class="btn btn-secondary" type="submit" name="intent" value="edit">Edit schedule</button>
+        <button class="btn" type="submit" name="intent" value="reopen">Reopen and save slots</button>
+      </div>
+    </form>
   {% else %}
     <form class="card rental-planning-card rental-wizard-card" method="post" data-rental-wizard
       data-mode="{{ mode }}" data-today="{{ today.isoformat() }}" data-last-day="{{ last_day.isoformat() }}"

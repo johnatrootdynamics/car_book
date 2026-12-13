@@ -6,7 +6,7 @@
   <a class="btn btn-secondary" href="{{ url_for('employee.events_index') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> Events</a>
 </header>
 <section class="card narrow event-form-page">
-  <form method="post" enctype="multipart/form-data" class="form-grid" data-enhanced>
+  <form method="post" enctype="multipart/form-data" class="form-grid" {% if closed_rental_day is not defined %}data-enhanced{% endif %}>
     {{ form.hidden_tag() }}
     {% if form.errors %}
       <div class="form-error-summary" role="alert">
@@ -106,7 +106,12 @@
       </div>
     </section>
     <label><span class="event-form-label"><i class="bi bi-image"></i> Thumbnail Image</span> {{ form.thumbnail_image() }}</label>
-    {{ form.submit(class_='btn') }}
+    {% if closed_rental_day is defined %}
+      <p class="form-error-summary" role="alert">{{ closed_rental_day.strftime('%B %-d, %Y') }} is closed to private rentals. Reopen it to save this slot.</p>
+      <button class="btn" type="submit" name="approved_closed_date" value="{{ closed_rental_day.isoformat() }}">Reopen and add slot</button>
+    {% else %}
+      {{ form.submit(class_='btn') }}
+    {% endif %}
   </form>
 </section>
 </div>

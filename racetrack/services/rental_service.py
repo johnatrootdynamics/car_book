@@ -163,7 +163,7 @@ def _event_overlaps_window(start_time, end_time):
     )
 
 
-def rental_availability_conflicts(track_id, slot_dates, start_time, end_time):
+def rental_availability_conflicts(track_id, slot_dates, start_time, end_time, *, approved_closed_dates=()):
     """Check a batch against the current schedule while the caller holds the track lock."""
     slots = (
         PrivateRentalSlot.query.with_entities(PrivateRentalSlot.slot_date, PrivateRentalSlot.is_active)
@@ -191,10 +191,11 @@ def rental_availability_conflicts(track_id, slot_dates, start_time, end_time):
             conflicts.setdefault(slot_date, ("duplicate_slot", "That exact rental slot already exists."))
 
     remaining = set(slot_dates) - conflicts.keys()
-    if remaining:
+    unchecked = remaining.difference(approved_closed_dates)
+    if unchecked:
         blocked = db.session.query(PrivateRentalDateOverride.date).filter(
             PrivateRentalDateOverride.track_id == track_id,
-            PrivateRentalDateOverride.date.in_(remaining),
+            PrivateRentalDateOverride.date.in_(unchecked),
             PrivateRentalDateOverride.blocked.is_(True),
         ).with_for_update(read=True).all()
         for (day,) in blocked:
@@ -227,8 +228,10 @@ def publish_rental_availability(
 
 def stage_rental_availability(
     track_id, dates, *, name, start_time, end_time, price_cents, driver_limit, created_by_employee_id,
+    reopen_automatic_on=(),
 ):
-    conflicts = rental_availability_conflicts(track_id, dates, start_time, end_time)
+    conflicts = rental_availability_conflicts(track_id, dates, start_time, end_time,
+                                             approved_closed_dates=reopen_automatic_on)
     created_dates = [day for day in dates if day not in conflicts]
     db.session.add_all([
         PrivateRentalSlot(
@@ -237,6 +240,25 @@ def stage_rental_availability(
         )
         for day in created_dates
     ])
+    reusable_dates = [day for day in reopen_automatic_on if conflicts.get(day, (None,))[0] == "duplicate_slot"]
+    if reusable_dates:
+        reusable = PrivateRentalSlot.query.filter(
+            PrivateRentalSlot.track_id == track_id, PrivateRentalSlot.slot_date.in_(reusable_dates),
+            PrivateRentalSlot.start_time == start_time, PrivateRentalSlot.end_time == end_time,
+            PrivateRentalSlot.automatic.is_(True), PrivateRentalSlot.is_active.is_(False),
+        ).with_for_update().all()
+        bookings = active_bookings_by_slot([slot.id for slot in reusable], for_update=True)
+        for slot in reusable:
+            if slot.id in bookings or slot_conflicts_with_event(track_id, slot.slot_date, start_time, end_time):
+                continue
+            slot.automatic = False
+            slot.is_active = True
+            slot.name = name
+            slot.price_cents = price_cents
+            slot.driver_limit = driver_limit
+            slot.created_by_employee_id = created_by_employee_id
+            created_dates.append(slot.slot_date)
+            del conflicts[slot.slot_date]
     return created_dates, conflicts
 
 

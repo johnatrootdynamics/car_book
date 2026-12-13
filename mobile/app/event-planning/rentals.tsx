@@ -7,6 +7,7 @@ import { RentalScheduleWizard, type RentalSchedule, type ScheduleMode } from '@/
 import { Button, Card, Empty, Loading, Screen, ui } from '@/components/ui';
 import { calendarDays, dateFromValue, dateValue, shiftMonth } from '@/lib/calendar';
 import { eventDate, money } from '@/lib/format';
+import { confirmRentalReopening } from '@/lib/rentalApproval';
 import { palette } from '@/lib/theme';
 import { useAuth } from '@/providers/AuthProvider';
 
@@ -21,7 +22,7 @@ type Rentals = {
   policy?: RentalPolicy;
 };
 type SkippedOpening = { date: string; start_time: string; end_time: string; message: string };
-type ScheduleResult = Rentals & { result: { added: number; first_date: string; skipped: SkippedOpening[] } | null };
+type ScheduleResult = Rentals & { result: { added: number; reopened?: number; first_date: string; skipped: SkippedOpening[] } | null };
 const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' });
 const standardTerms = { start_time: '09:00', end_time: '17:00', price: '2500.00', driver_limit: 20 };
 
@@ -87,22 +88,28 @@ export default function RentalAvailabilityScreen() {
     setMonth(next);
   }
 
-  async function saveSchedule(schedule: RentalSchedule) {
+  async function saveSchedule(schedule: RentalSchedule, approvedClosedDates: string[] = []) {
     if (busy) return;
     setBusy(true);
     setError('');
     try {
-      const response = await api<ScheduleResult>(`/staff/private-rentals/schedule?month=${month}`, { method: 'POST', body: JSON.stringify(schedule) });
+      const response = await api<ScheduleResult>(`/staff/private-rentals/schedule?month=${month}`, {
+        method: 'POST', body: JSON.stringify({ ...schedule, approved_closed_dates: approvedClosedDates }),
+      });
       setData(response);
       setMonth(response.month.value);
       if (response.result) setSelectedDate(response.result.first_date);
       const added = response.result?.added ?? 0;
-      setNotice(response.result ? `Added ${added} ${added === 1 ? 'opening' : 'openings'}.` : 'Automatic availability updated.');
+      const reopened = response.result?.reopened ?? 0;
+      const reopening = reopened ? ` Reopened ${reopened} ${reopened === 1 ? 'date' : 'dates'}.` : '';
+      setNotice(response.result ? `Added ${added} ${added === 1 ? 'opening' : 'openings'}.${reopening}` : 'Automatic availability updated.');
       setSkipped(response.result?.skipped ?? []);
       setShowSkipped(false);
       setWizard(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : 'Unable to save availability.');
+      if (!confirmRentalReopening(caught, dates => saveSchedule(schedule, dates))) {
+        setError(caught instanceof Error ? caught.message : 'Unable to save availability.');
+      }
     } finally {
       setBusy(false);
     }
@@ -235,7 +242,10 @@ export default function RentalAvailabilityScreen() {
         })} /> : null}
         {slot.status === 'open' && !slot.automatic && selected >= data.today ? <Action title="Remove" onPress={() => remove(slot)} disabled={busy} /> : null}
       </View>)}
-      {canEdit && rule?.blocked ? <Action title="Reopen date" onPress={() => saveRule({ action: 'reset' })} disabled={busy} /> : null}
+      {selected >= data.today && rule?.blocked ? <View style={styles.actions}>
+        <Action title="Add sessions" onPress={() => openWizard('dates')} disabled={busy} />
+        <Action title="Reopen date" onPress={() => saveRule({ action: 'reopen' })} disabled={busy} />
+      </View> : null}
       {!editing && !rule?.blocked && selected >= data.today && !events.length ? <View style={styles.actions}>
         <Action title="Add sessions" onPress={() => openWizard('dates')} disabled={busy} />
         {canEdit && (rule || slots.some(slot => slot.automatic)) ? <Action title="Change hours" onPress={() => setEditing(true)} disabled={busy} /> : null}

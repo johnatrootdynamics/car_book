@@ -1,5 +1,5 @@
 {% set bulk_select = calendar_bulk_select|default(false) %}
-<section class="card rental-calendar-card unified-events-calendar" {% if bulk_select %}data-event-calendar{% endif %}>
+<section class="card rental-calendar-card unified-events-calendar" {% if bulk_select %}data-event-calendar data-reopenable-dates='{{ calendar_reopenable_dates|tojson }}'{% endif %}>
   <div class="rental-calendar-toolbar">
     <div><span><i class="bi bi-calendar3" aria-hidden="true"></i> Event calendar</span><h3>{{ calendar.label }}</h3></div>
     <nav aria-label="Event calendar months">

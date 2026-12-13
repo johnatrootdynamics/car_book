@@ -14,6 +14,13 @@ from .rental_service import (
 )
 
 
+class RentalScheduleApprovalRequired(RentalInviteError):
+    def __init__(self, days):
+        super().__init__("Selected dates are closed to private rentals. Approve reopening them to continue.",
+                         "rental_dates_closed", 409)
+        self.closed_dates = [day.isoformat() for day in sorted(days)]
+
+
 def rental_today():
     try:
         timezone = ZoneInfo(current_app.config.get("TRACK_TIMEZONE") or "America/New_York")
@@ -65,6 +72,28 @@ def _policy(track_id):
 
 def _day_override(track_id, day):
     return db.session.get(PrivateRentalDateOverride, (track_id, day))
+
+
+def closed_rental_dates(track_id, first_day):
+    return [day.isoformat() for (day,) in db.session.query(PrivateRentalDateOverride.date).filter(
+        PrivateRentalDateOverride.track_id == track_id, PrivateRentalDateOverride.date >= first_day,
+        PrivateRentalDateOverride.blocked.is_(True),
+    ).order_by(PrivateRentalDateOverride.date)]
+
+
+def _locked_closures(track_id, dates):
+    return PrivateRentalDateOverride.query.filter(
+        PrivateRentalDateOverride.track_id == track_id, PrivateRentalDateOverride.date.in_(dates),
+        PrivateRentalDateOverride.blocked.is_(True),
+    ).populate_existing().with_for_update().all()
+
+
+def _reopen_closures(overrides):
+    for override in overrides:
+        if override.start_time is not None and override.end_time is not None:
+            override.blocked = False
+        else:
+            db.session.delete(override)
 
 
 def _day_slots(track_id, day):
@@ -218,7 +247,7 @@ def save_rental_policy(track_id, values, *, enabled):
     db.session.commit()
 
 
-def save_rental_schedule(track_id, values, *, created_by_employee_id):
+def save_rental_schedule(track_id, values, *, created_by_employee_id, approved_closed_dates=()):
     if not isinstance(values, dict):
         raise RentalInviteError("Enter your private-day schedule.", "invalid_schedule", 400)
     mode = values.get("mode")
@@ -232,35 +261,66 @@ def save_rental_schedule(track_id, values, *, created_by_employee_id):
         raise RentalInviteError(f"Select 1 to {MAX_RENTAL_BATCH_DAYS} dates.", "invalid_dates", 400)
     dates = sorted({rental_date(value) for value in raw_dates})
     sessions = _schedule_terms(values.get("sessions"))
+    return _publish_dated_sessions(track_id, dates, sessions, name="Private track rental",
+                                   created_by_employee_id=created_by_employee_id,
+                                   approved_closed_dates=approved_closed_dates, skip_public_dates=True)
+
+
+def create_private_opening(track_id, day, *, name, start_time, end_time, price_cents, driver_limit,
+                           created_by_employee_id, approved_closed_dates=()):
+    result = _publish_dated_sessions(
+        track_id, [day], [{"start_time": start_time, "end_time": end_time,
+                          "price_cents": price_cents, "driver_limit": driver_limit}],
+        name=name[:120], created_by_employee_id=created_by_employee_id,
+        approved_closed_dates=approved_closed_dates, skip_public_dates=False,
+    )
+    if not result["added"]:
+        conflict = result["skipped"][0]
+        raise RentalInviteError(conflict["message"], conflict["code"], 409)
+    return PrivateRentalSlot.query.filter_by(track_id=track_id, slot_date=day,
+                                             start_time=start_time, end_time=end_time).one()
+
+
+def _publish_dated_sessions(track_id, dates, sessions, *, name, created_by_employee_id,
+                            approved_closed_dates, skip_public_dates):
     lock_rental_track(track_id)
     policy = _policy(track_id)
-    if policy and policy.enabled:
-        _refresh_locked(policy, rental_today())
+    today = rental_today()
+    closures = _locked_closures(track_id, dates)
+    closed_days = {override.date for override in closures}
     public_days = {day for (day,) in db.session.query(Event.event_date).filter(
         Event.track_id == track_id, Event.event_date.in_(dates), Event.event_type != "private",
     ).with_for_update(read=True).all()}
-    blocked_days = {day for (day,) in db.session.query(PrivateRentalDateOverride.date).filter(
-        PrivateRentalDateOverride.track_id == track_id, PrivateRentalDateOverride.date.in_(dates),
-        PrivateRentalDateOverride.blocked.is_(True),
-    ).with_for_update(read=True).all()}
-    eligible = [day for day in dates if day not in public_days and day not in blocked_days]
+    if not skip_public_dates and not (policy and policy.enabled):
+        public_days.intersection_update(closed_days)
+    eligible = [day for day in dates if day not in public_days]
+    closed_days.difference_update(public_days)
+    if any(day.isoformat() not in approved_closed_dates for day in closed_days):
+        raise RentalScheduleApprovalRequired(closed_days)
+    if policy and policy.enabled:
+        _refresh_locked(policy, today)
     added = 0
+    published_dates = set()
     skipped = []
     for terms in sessions:
         created, conflicts = stage_rental_availability(
-            track_id, eligible, name="Private track rental", created_by_employee_id=created_by_employee_id, **terms,
+            track_id, eligible, name=name, created_by_employee_id=created_by_employee_id,
+            reopen_automatic_on=closed_days, **terms,
         )
         added += len(created)
+        published_dates.update(created)
         for day in dates:
             reason = conflicts.get(day)
             if day in public_days:
                 reason = ("event_conflict", "A public event is scheduled.")
-            elif day in blocked_days:
-                reason = ("blocked", "The date is blocked.")
             if reason:
-                skipped.append({"date": day.isoformat(), **_session_payload(terms), "message": reason[1]})
+                skipped.append({"date": day.isoformat(), **_session_payload(terms), "code": reason[0], "message": reason[1]})
+    reopened = [override for override in closures if override.date in published_dates]
+    _reopen_closures(reopened)
+    if reopened and policy and policy.enabled:
+        _refresh_locked(policy, today)
     db.session.commit()
-    return {"added": added, "skipped": skipped, "first_date": dates[0].isoformat()}
+    return {"added": added, "reopened": len(reopened), "skipped": skipped, "first_date": dates[0].isoformat()}
 
 
 def save_rental_override(track_id, day, action, values):
@@ -299,17 +359,8 @@ def save_rental_override(track_id, day, action, values):
 def reopen_rental_dates(track_id, dates):
     lock_rental_track(track_id)
     today = rental_today()
-    overrides = PrivateRentalDateOverride.query.filter(
-        PrivateRentalDateOverride.track_id == track_id,
-        PrivateRentalDateOverride.date.in_(dates),
-        PrivateRentalDateOverride.date >= today,
-        PrivateRentalDateOverride.blocked.is_(True),
-    ).with_for_update().all()
-    for override in overrides:
-        if override.start_time is not None and override.end_time is not None:
-            override.blocked = False
-        else:
-            db.session.delete(override)
+    overrides = _locked_closures(track_id, [day for day in dates if day >= today])
+    _reopen_closures(overrides)
     policy = _policy(track_id)
     if overrides and policy and policy.enabled:
         _refresh_locked(policy, today)

@@ -75,7 +75,8 @@ from .services.event_removal_service import remove_reviewed_events, review_event
 from .services.order_service import filter_order_rows, format_money, load_order_rows, summarize_orders
 from .services.payment_service import effective_payment_status, payment_is_confirmed
 from .services.rental_calendar_service import (
-    customer_rental_slots, lock_rental_track, office_rental_booking, prepare_public_event_date,
+    RentalScheduleApprovalRequired, closed_rental_dates, create_private_opening, customer_rental_slots,
+    lock_rental_track, office_rental_booking, prepare_public_event_date,
     refresh_rental_calendar, rental_date, reopen_rental_dates,
     rental_policy_payload, rental_today, reschedule_private_day, save_rental_override, save_rental_policy, save_rental_schedule,
 )
@@ -88,8 +89,6 @@ from .services.rental_service import (
     event_conflicts_with_rental_slot,
     publish_rental_availability,
     rental_month_context,
-    slot_conflicts_with_event,
-    slot_conflicts_with_slot,
 )
 from .services.run_service import expire_stale_track_states
 from .services.ticket_service import ensure_order_ticket_codes, normalize_ticket_code
@@ -807,6 +806,7 @@ def events_index():
         })
     can_select = has_office_access()
     overrides = rental_policy_payload(track.id, calendar["month_value"])["overrides"] if can_select else {}
+    reopenable_dates = closed_rental_dates(track.id, rental_today()) if can_select else []
     return render_template(
         "employee/events_index.html",
         track=track,
@@ -817,6 +817,7 @@ def events_index():
         calendar_items_by_date=calendar_items_by_date,
         calendar_bulk_select=can_select,
         calendar_closed_dates={day for day, rule in overrides.items() if rule["blocked"]},
+        calendar_reopenable_dates=reopenable_dates,
         today=date.today(),
     )
 
@@ -878,7 +879,17 @@ def events_calendar_actions():
         flash(f"Select 1 to {MAX_RENTAL_BATCH_DAYS} dates on the calendar.", "error")
         return redirect(back)
     action = request.form.get("action")
-    if action == "open":
+    if action == "reopen":
+        try:
+            reopened = reopen_rental_dates(track_id, dates)
+        except OperationalError as error:
+            db.session.rollback()
+            if not error.orig.args or error.orig.args[0] not in (1205, 1213):
+                raise
+            flash("The calendar is being updated. Try reopening those dates again.", "error")
+        else:
+            _flash_reopened_dates(reopened)
+    elif action == "open":
         today = rental_today()
         upcoming = [day.isoformat() for day in dates if today <= day <= today + timedelta(days=366)]
         if not upcoming:
@@ -1033,11 +1044,15 @@ def private_rental_reopen_dates():
             raise
         flash("The calendar is being updated. Try reopening those dates again.", "error")
         return redirect(back)
+    _flash_reopened_dates(count)
+    return redirect(back)
+
+
+def _flash_reopened_dates(count):
     if count:
         flash(f"Reopened private availability on {count} {'date' if count == 1 else 'dates'}.", "success")
     else:
-        flash("The selected dates are already unblocked.", "info")
-    return redirect(back)
+        flash("None of the selected dates are closed to private rentals.", "info")
 
 
 @employee_bp.post("/private-rentals/automatic")
@@ -1077,14 +1092,20 @@ def private_rental_schedule():
     picked_dates = [day.isoformat() for day in picked_dates if today <= day <= today + timedelta(days=366)]
     result = None
     error = None
+    closed_dates = []
     if request.method == "POST":
+        intent = request.form.get("intent")
         try:
             draft = json.loads(request.form.get("schedule", ""))
-            result = save_rental_schedule(
-                track_id, draft, created_by_employee_id=current_user.id if current_user.account_type == "employee" else None,
-            )
+            if intent != "edit":
+                result = save_rental_schedule(
+                    track_id, draft, created_by_employee_id=current_user.id if current_user.account_type == "employee" else None,
+                    approved_closed_dates=request.form.getlist("approved_date") if intent == "reopen" else (),
+                )
         except json.JSONDecodeError:
             error = "Enter your private-day schedule."
+        except RentalScheduleApprovalRequired as approval:
+            closed_dates = [date.fromisoformat(value) for value in approval.closed_dates]
         except RentalInviteError as invalid:
             error = str(invalid)
         except (IntegrityError, OperationalError) as conflict:
@@ -1093,16 +1114,20 @@ def private_rental_schedule():
                 raise
             error = "The calendar changed. Try saving again."
         else:
-            if result is None:
-                flash("Automatic private day availability updated.", "success")
-                return redirect(url_for("employee.private_rentals", month=month, day=selected))
-            if not result["skipped"]:
-                count = result["added"]
-                flash(f"Added {count} {'opening' if count == 1 else 'openings'}.", "success")
-                return redirect(url_for("employee.private_rentals", month=result["first_date"][:7], day=result["first_date"]))
+            if intent != "edit":
+                if result is None:
+                    flash("Automatic private day availability updated.", "success")
+                    return redirect(url_for("employee.private_rentals", month=month, day=selected))
+                if not result["skipped"]:
+                    count = result["added"]
+                    flash(f"Added {count} {'opening' if count == 1 else 'openings'}.", "success")
+                    if result["reopened"]:
+                        _flash_reopened_dates(result["reopened"])
+                    return redirect(url_for("employee.private_rentals", month=result["first_date"][:7], day=result["first_date"]))
     return render_template(
         "employee/private_rental_schedule.html", month=month, selected=selected, policy=policy, mode=mode,
         today=today, last_day=today + timedelta(days=366), draft=draft, result=result, error=error, picked_dates=picked_dates,
+        closed_dates=closed_dates,
     )
 
 
@@ -2310,36 +2335,25 @@ def event_new():
                     "employee/event_form.html", form=form, title="Create Event",
                     track_layouts=layouts, event=None,
                 )
-            Track.query.filter_by(id=active_track_id()).with_for_update().one()
-            conflicting_slot = slot_conflicts_with_slot(
-                active_track_id(), form.event_date.data,
-                form.event_start_time.data, form.event_end_time.data,
-            )
-            conflicting_event = slot_conflicts_with_event(
-                active_track_id(), form.event_date.data,
-                form.event_start_time.data, form.event_end_time.data,
-            )
-            if conflicting_slot or conflicting_event:
-                conflict_name = conflicting_event.event_name if conflicting_event else "another private rental"
-                flash(f"That rental overlaps {conflict_name}.", "error")
+            try:
+                create_private_opening(
+                    active_track_id(), form.event_date.data, name=form.event_name.data.strip(),
+                    start_time=form.event_start_time.data, end_time=form.event_end_time.data,
+                    price_cents=_to_cents(form.driver_price.data), driver_limit=max(1, form.driver_capacity.data or 1),
+                    created_by_employee_id=current_user.id if current_user.account_type == "employee" else None,
+                    approved_closed_dates=request.form.getlist("approved_closed_date"),
+                )
+            except RentalScheduleApprovalRequired:
+                return render_template(
+                    "employee/event_form.html", form=form, title="Create Event", track_layouts=layouts, event=None,
+                    closed_rental_day=form.event_date.data,
+                )
+            except RentalInviteError as error:
+                flash(str(error), "error")
                 return render_template(
                     "employee/event_form.html", form=form, title="Create Event",
                     track_layouts=layouts, event=None,
                 )
-            slot = PrivateRentalSlot(
-                track_id=active_track_id(),
-                name=form.event_name.data.strip(),
-                slot_date=form.event_date.data,
-                start_time=form.event_start_time.data,
-                end_time=form.event_end_time.data,
-                price_cents=_to_cents(form.driver_price.data),
-                driver_limit=max(1, form.driver_capacity.data or 1),
-                created_by_employee_id=(
-                    current_user.id if current_user.account_type == "employee" else None
-                ),
-            )
-            db.session.add(slot)
-            db.session.commit()
             flash("Private rental availability created.", "success")
             return redirect(url_for("employee.events_index"))
         waiver_template = _resolve_event_waiver(form.waiver_template_id.data, waiver_titles)

@@ -9,6 +9,8 @@ if (calendar) {
   const count = controls.querySelector('[data-calendar-count]')
   const error = controls.querySelector('[data-calendar-error]')
   const actions = [...controls.querySelectorAll('button[type="submit"]')]
+  const reopen = controls.querySelector('[data-calendar-reopen]')
+  const closedDates = new Set(JSON.parse(calendar.dataset.reopenableDates))
   const links = [...calendar.querySelectorAll('nav a')].map(link => [link, link.href])
   const limit = 366
   const dayLength = 86400000
@@ -40,6 +42,9 @@ if (calendar) {
     count.textContent = `${displayed.size} ${displayed.size === 1 ? 'date' : 'dates'} selected`
     clear.disabled = !displayed.size
     for (const action of actions) action.disabled = !displayed.size
+    const canReopen = [...displayed].some(day => closedDates.has(day))
+    reopen.hidden = !canReopen
+    reopen.disabled = !canReopen
     for (const cell of dayCells) {
       const chosen = selecting && displayed.has(cell.dataset.calendarDate)
       const button = cell.querySelector('[data-calendar-day-button]')
