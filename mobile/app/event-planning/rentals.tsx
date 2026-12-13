@@ -163,14 +163,18 @@ export default function RentalAvailabilityScreen() {
       </View>
       <View accessibilityRole="tablist" style={styles.modeRow}>
         <SelectionTab label="One day" selected={!multiple} disabled={busy} onPress={() => changeMode(false)} />
-        <SelectionTab label="Multiple days" selected={multiple} disabled={busy} onPress={() => changeMode(true)} />
+        <SelectionTab label="Multiple days" selected={multiple && !range} disabled={busy} onPress={() => changeMode(true)} />
+        <SelectionTab label="Date range" selected={Boolean(range)} disabled={busy} onPress={() => {
+          changeMode(true);
+          setRange({});
+        }} />
       </View>
       {multiple ? <>
         <View style={styles.selectionBar}>
           <Text style={styles.itemTitle} accessibilityLiveRegion="polite">{dateCount(batchDates.length)} selected</Text>
-          <Pressable accessibilityRole="button" disabled={busy} onPress={() => setRange(range ? null : {})} style={styles.selectionAction}>
-            <Text style={styles.todayText}>{range ? 'Cancel range' : 'Add range'}</Text>
-          </Pressable>
+          {range ? <Pressable accessibilityRole="button" disabled={busy} onPress={() => setRange(null)} style={styles.selectionAction}>
+            <Text style={styles.todayText}>Cancel range</Text>
+          </Pressable> : null}
           {batchDates.length ? <Pressable accessibilityRole="button" accessibilityLabel="Clear selected dates" disabled={busy} onPress={clearSelection} style={styles.selectionAction}>
             <Text style={styles.clearText}>Clear</Text>
           </Pressable> : null}

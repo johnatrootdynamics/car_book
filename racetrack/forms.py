@@ -5,6 +5,8 @@ from flask_wtf.file import FileAllowed, FileField
 from wtforms import BooleanField, DateField, DecimalField, IntegerField, PasswordField, RadioField, SelectField, StringField, SubmitField, TextAreaField, TimeField
 from wtforms.validators import DataRequired, Email, EqualTo, InputRequired, Length, NumberRange, Optional, ValidationError
 
+from .services.rental_service import MAX_RENTAL_BATCH_DAYS
+
 
 def validate_not_past(form, field):
     if field.data and field.data < date.today():
@@ -143,8 +145,9 @@ class PrivateRentalSlotForm(FlaskForm):
         default="Private track rental",
     )
     slot_date = DateField(
-        "Available Date", validators=[DataRequired(), validate_not_past], format="%Y-%m-%d"
+        "First date", validators=[DataRequired(), validate_not_past], format="%Y-%m-%d"
     )
+    slot_end_date = DateField("Last date (optional)", validators=[Optional()], format="%Y-%m-%d")
     start_time = TimeField("Start Time", validators=[DataRequired()])
     end_time = TimeField("End Time", validators=[DataRequired()])
     price = DecimalField(
@@ -153,7 +156,16 @@ class PrivateRentalSlotForm(FlaskForm):
     driver_limit = IntegerField(
         "Driver Limit", validators=[InputRequired(), NumberRange(min=1, max=500)]
     )
-    submit = SubmitField("Add Available Slot")
+    submit = SubmitField("Publish availability")
+
+    def validate_slot_end_date(self, field):
+        start, end = self.slot_date.data, field.data
+        if not (start and end):
+            return
+        if end < start:
+            raise ValidationError("The last date must be on or after the first date.")
+        if (end - start).days >= MAX_RENTAL_BATCH_DAYS:
+            raise ValidationError(f"Choose up to {MAX_RENTAL_BATCH_DAYS} dates at a time.")
 
 
 class EventSignupForm(FlaskForm):

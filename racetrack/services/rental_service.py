@@ -7,10 +7,11 @@ from flask import current_app, url_for
 from itsdangerous import BadData, URLSafeSerializer
 from sqlalchemy import and_, or_
 
-from ..models import Event, PrivateRentalBooking, PrivateRentalSlot, db
+from ..models import Event, PrivateRentalBooking, PrivateRentalSlot, Track, db
 
 
 BOOKING_HOLD_MINUTES = 35
+MAX_RENTAL_BATCH_DAYS = 366
 
 
 class RentalInviteError(ValueError):
@@ -201,6 +202,23 @@ def rental_availability_conflicts(track_id, slot_dates, start_time, end_time):
         for event_date, event_name in events:
             conflicts.setdefault(event_date, ("event_conflict", f"That time overlaps {event_name}. Choose another window."))
     return conflicts
+
+
+def publish_rental_availability(
+    track_id, dates, *, name, start_time, end_time, price_cents, driver_limit, created_by_employee_id,
+):
+    Track.query.filter_by(id=track_id).with_for_update().one()
+    conflicts = rental_availability_conflicts(track_id, dates, start_time, end_time)
+    created_dates = [day for day in dates if day not in conflicts]
+    db.session.add_all([
+        PrivateRentalSlot(
+            track_id=track_id, name=name, slot_date=day, start_time=start_time, end_time=end_time,
+            price_cents=price_cents, driver_limit=driver_limit, created_by_employee_id=created_by_employee_id,
+        )
+        for day in created_dates
+    ])
+    db.session.commit()
+    return created_dates, conflicts
 
 
 def slot_conflicts_with_slot(

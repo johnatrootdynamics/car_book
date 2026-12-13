@@ -114,6 +114,7 @@ from .services.ticket_service import (
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states
 from .services.rental_service import (
+    MAX_RENTAL_BATCH_DAYS,
     RentalInviteError,
     active_bookings_by_slot,
     booking_is_active,
@@ -123,7 +124,7 @@ from .services.rental_service import (
     lock_rental_booking,
     private_rental_event_for_invite,
     private_rental_invite_url,
-    rental_availability_conflicts,
+    publish_rental_availability,
     rental_invite_open,
     rental_month_context,
     slot_conflicts_with_event,
@@ -4745,9 +4746,6 @@ def _rental_slot_payload(slot, booking=None):
     }
 
 
-MAX_RENTAL_BATCH_DAYS = 366
-
-
 def _staff_rental_payload(raw_month=None):
     track_id = g.mobile_user.track_id
     calendar = rental_month_context(raw_month, today=_local_today())
@@ -4856,22 +4854,11 @@ def staff_private_rental_create():
     driver_limit, error = _mobile_capacity(body.get("driver_limit"), "Driver limit", 1, 500)
     if error:
         return _json_error(error, 400, "invalid_capacity")
-    track_id = g.mobile_user.track_id
     try:
-        db.session.query(Track).filter(Track.id == track_id).with_for_update().one()
-        conflicts = rental_availability_conflicts(track_id, dates, start_time, end_time)
-        if not is_batch and conflicts:
-            code, message = conflicts[dates[0]]
-            return _json_error(message, 409, code)
-        created_dates = [day for day in dates if day not in conflicts]
-        db.session.add_all([
-            PrivateRentalSlot(
-                track_id=track_id, name=name, slot_date=day, start_time=start_time, end_time=end_time,
-                price_cents=price_cents, driver_limit=driver_limit, created_by_employee_id=g.mobile_user.id,
-            )
-            for day in created_dates
-        ])
-        db.session.commit()
+        created_dates, conflicts = publish_rental_availability(
+            g.mobile_user.track_id, dates, name=name, start_time=start_time, end_time=end_time,
+            price_cents=price_cents, driver_limit=driver_limit, created_by_employee_id=g.mobile_user.id,
+        )
     except IntegrityError:
         db.session.rollback()
         return _json_error("The rental calendar changed. Try publishing again.", 409, "rental_calendar_changed")
@@ -4883,6 +4870,9 @@ def staff_private_rental_create():
 
     month = dates[0].strftime("%Y-%m")
     if not is_batch:
+        if conflicts:
+            code, message = conflicts[dates[0]]
+            return _json_error(message, 409, code)
         return jsonify(_staff_rental_payload(month)), 201
     return jsonify({
         **_staff_rental_payload(request.args.get("month") or month),

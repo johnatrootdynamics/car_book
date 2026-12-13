@@ -7,7 +7,7 @@ from decimal import Decimal
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import case, func, or_
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
@@ -75,6 +75,7 @@ from .services.rental_service import (
     active_bookings_by_slot,
     confirmed_private_rental,
     event_conflicts_with_rental_slot,
+    publish_rental_availability,
     rental_month_context,
     slot_conflicts_with_event,
     slot_conflicts_with_slot,
@@ -813,6 +814,7 @@ def private_rentals():
     track = Track.query.get_or_404(track_id)
     calendar = rental_month_context(request.args.get("month"))
     form = PrivateRentalSlotForm()
+    skipped_dates = {}
     if request.method == "GET":
         form.slot_date.data = max(date.today(), calendar["first"])
         form.start_time.data = datetime.strptime("09:00", "%H:%M").time()
@@ -824,53 +826,42 @@ def private_rentals():
         if form.end_time.data <= form.start_time.data:
             flash("Rental end time must be after the start time.", "error")
         else:
-            Track.query.filter_by(id=track_id).with_for_update().one()
-            conflicting_slot = slot_conflicts_with_slot(
-                track_id,
-                form.slot_date.data,
-                form.start_time.data,
-                form.end_time.data,
-            )
-            conflicting_event = slot_conflicts_with_event(
-                track_id,
-                form.slot_date.data,
-                form.start_time.data,
-                form.end_time.data,
-            )
-            if conflicting_slot:
-                flash("That time overlaps another private rental slot.", "error")
-            elif conflicting_event:
-                flash(
-                    f"That time overlaps {conflicting_event.event_name}. Choose another window.",
-                    "error",
-                )
-            else:
-                slot = PrivateRentalSlot(
-                    track_id=track_id,
+            first = form.slot_date.data
+            last = form.slot_end_date.data or first
+            dates = [first + timedelta(days=offset) for offset in range((last - first).days + 1)]
+            try:
+                created_dates, conflicts = publish_rental_availability(
+                    track_id, dates,
                     name=form.name.data.strip(),
-                    slot_date=form.slot_date.data,
                     start_time=form.start_time.data,
                     end_time=form.end_time.data,
                     price_cents=_to_cents(form.price.data),
                     driver_limit=form.driver_limit.data,
-                    created_by_employee_id=(
-                        current_user.id if current_user.account_type == "employee" else None
-                    ),
+                    created_by_employee_id=current_user.id if current_user.account_type == "employee" else None,
                 )
-                db.session.add(slot)
-                try:
-                    db.session.commit()
-                except IntegrityError:
-                    db.session.rollback()
-                    flash("That exact rental slot already exists.", "error")
+            except IntegrityError:
+                db.session.rollback()
+                flash("The rental calendar changed. Try publishing again.", "error")
+            except OperationalError as error:
+                db.session.rollback()
+                if not error.orig.args or error.orig.args[0] not in (1205, 1213):
+                    raise
+                flash("The rental calendar is being updated. Try publishing again.", "error")
+            else:
+                if len(dates) == 1:
+                    if conflicts:
+                        flash(conflicts[first][1], "error")
+                    else:
+                        flash("Private rental availability added.", "success")
                 else:
-                    flash("Private rental availability added.", "success")
-                    return redirect(
-                        url_for(
-                            "employee.private_rentals",
-                            month=slot.slot_date.strftime("%Y-%m"),
-                        )
-                    )
+                    skipped_dates = {day: conflicts[day][1] for day in dates if day in conflicts}
+                    if created_dates:
+                        added = len(created_dates)
+                        flash(f"Published availability for {added} {'date' if added == 1 else 'dates'}.", "success")
+                    else:
+                        flash("All dates in this range were skipped.", "error")
+                if not conflicts:
+                    return redirect(url_for("employee.private_rentals", month=first.strftime("%Y-%m")))
 
     slots = (
         PrivateRentalSlot.query.filter(
@@ -906,6 +897,7 @@ def private_rentals():
         bookings_by_slot=bookings_by_slot,
         upcoming_slots=upcoming_slots,
         upcoming_bookings=upcoming_bookings,
+        skipped_dates=skipped_dates,
         today=date.today(),
         money=format_money,
     )

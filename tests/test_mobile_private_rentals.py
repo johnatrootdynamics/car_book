@@ -43,6 +43,7 @@ class MobilePrivateRentalsTest(unittest.TestCase):
             self.driver_headers = {"Authorization": f"Bearer {_access_token(driver)}"}
             self.other_headers = {"Authorization": f"Bearer {_access_token(other)}"}
             self.staff_headers = {"Authorization": f"Bearer {_access_token(staff)}"}
+            self.staff_web_session = {"_user_id": staff.get_id(), "credential_version": credential_fingerprint(staff)}
             db.session.commit()
 
     def tearDown(self):
@@ -387,6 +388,55 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         duplicate = self.client.post(self.staff_route, headers=self.staff_headers, json={**settings, "date": future})
         self.assertEqual(duplicate.status_code, 409, duplicate.json)
         self.assertEqual(duplicate.json["error"], "rental_conflict")
+
+    def test_web_office_can_publish_a_range_across_months(self):
+        boundary = (self.today.replace(day=1) + timedelta(days=62)).replace(day=1)
+        start = boundary - timedelta(days=1)
+        end = boundary + timedelta(days=2)
+        with self.app.app_context():
+            db.session.add(Event(track_id=self.track_id, event_date=boundary, event_name="All-day race"))
+            db.session.commit()
+
+        origin = "https://localhost"
+        path = f"/employee/private-rentals?month={start:%Y-%m}"
+        with self.client.session_transaction(base_url=origin) as session:
+            session.update(self.staff_web_session)
+        page = self.client.get(path, base_url=origin)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Last date (optional)", page.data)
+        settings = {
+            "csrf_token": PageMarkup(page.get_data(as_text=True)).csrf_token,
+            "name": "Web range", "slot_date": start.isoformat(), "slot_end_date": end.isoformat(),
+            "start_time": "09:00", "end_time": "17:00", "price": "175.50", "driver_limit": "12",
+        }
+
+        def publish(**changes):
+            return self.client.post(path, base_url=origin, headers={"Referer": origin + path},
+                                    data={**settings, **changes})
+
+        reversed_range = publish(slot_end_date=(start - timedelta(days=1)).isoformat())
+        self.assertIn(b"The last date must be on or after the first date.", reversed_range.data)
+        oversized = publish(slot_end_date=(start + timedelta(days=366)).isoformat())
+        self.assertIn(b"Choose up to 366 dates at a time.", oversized.data)
+        with self.app.app_context():
+            self.assertEqual(PrivateRentalSlot.query.filter_by(name="Web range").count(), 0)
+
+        created = publish()
+        self.assertEqual(created.status_code, 200)
+        self.assertIn(b"Published availability for 3 dates.", created.data)
+        self.assertIn(b"1 date skipped", created.data)
+        self.assertIn(b"That time overlaps All-day race.", created.data)
+        self.assertIn(b"All dates in this range were skipped.", publish().data)
+        with self.app.app_context():
+            slots = PrivateRentalSlot.query.filter_by(name="Web range").order_by(PrivateRentalSlot.slot_date).all()
+            self.assertEqual([slot.slot_date for slot in slots], [start, boundary + timedelta(days=1), end])
+            self.assertTrue(all((slot.price_cents, slot.driver_limit) == (17550, 12) for slot in slots))
+
+        single = publish(name="Web single day", slot_date=(end + timedelta(days=1)).isoformat(), slot_end_date="")
+        self.assertEqual(single.status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(PrivateRentalSlot.query.filter_by(name="Web single day").one().slot_date,
+                             end + timedelta(days=1))
 
     @patch("racetrack.user_routes._safe_send_email")
     def test_free_rental_confirms_once_and_only_accepts_owned_vehicles(self, send_email):

@@ -47,7 +47,7 @@
     </section>
 
     <aside class="card rental-slot-form-card">
-      <div class="rental-form-heading"><span>New availability</span><h3>Add a rental slot</h3><p>Times are checked against events and other rental windows.</p></div>
+      <div class="rental-form-heading"><span>New availability</span><h3>Add rental availability</h3></div>
       <form method="post" class="form-grid" data-enhanced>
         {{ form.hidden_tag() }}
         {% if form.errors %}
@@ -57,7 +57,11 @@
           </div>
         {% endif %}
         <label>{{ form.name.label }} {{ form.name(placeholder='Private track rental') }}</label>
-        <label>{{ form.slot_date.label }} {{ form.slot_date(min=today.strftime('%Y-%m-%d')) }}</label>
+        <div class="rental-time-grid">
+          <label>{{ form.slot_date.label }} {{ form.slot_date(min=today.isoformat()) }}</label>
+          <label>{{ form.slot_end_date.label }} {{ form.slot_end_date(min=today.isoformat()) }}</label>
+        </div>
+        <p class="rental-form-note">Leave the last date blank for one day. Every date in a range uses the same hours, price, and driver limit.</p>
         <div class="rental-time-grid">
           <label>{{ form.start_time.label }} {{ form.start_time(step='1800') }}</label>
           <label>{{ form.end_time.label }} {{ form.end_time(step='1800') }}</label>
@@ -66,9 +70,17 @@
           <label>{{ form.price.label }} {{ form.price(min='0', step='0.01') }}</label>
           <label>{{ form.driver_limit.label }} {{ form.driver_limit(min='1', max='500', step='1') }}</label>
         </div>
-        <p class="rental-form-note"><i class="bi bi-shield-check" aria-hidden="true"></i> A slot cannot overlap an event or another private rental.</p>
+        <p class="rental-form-note">Dates with overlapping events or rentals are skipped.</p>
         {{ form.submit(class_='btn') }}
       </form>
+      {% if skipped_dates %}
+        <details open>
+          <summary>{{ skipped_dates|length }} {{ 'date' if skipped_dates|length == 1 else 'dates' }} skipped</summary>
+          <ul>
+            {% for day, reason in skipped_dates.items() %}<li><time datetime="{{ day }}">{{ day.strftime('%b %-d, %Y') }}</time> · {{ reason }}</li>{% endfor %}
+          </ul>
+        </details>
+      {% endif %}
     </aside>
   </div>
 
