@@ -4,18 +4,10 @@
   <div class="calendar-selection-top">
     <div>
       <strong data-calendar-count aria-live="polite">0 dates selected</strong>
-      <p>Click or drag across dates. You can also enter a range.</p>
+      <p>Select dates directly on the calendar. Drag or Shift-click to select a range.</p>
     </div>
     <button type="button" class="btn btn-secondary btn-sm" data-calendar-clear disabled>Clear selection</button>
   </div>
-  <details class="calendar-range">
-    <summary>Enter a date range</summary>
-    <div>
-      <label>From <input type="date" data-calendar-from></label>
-      <label>Through <input type="date" data-calendar-through></label>
-      <button type="button" class="btn btn-secondary btn-sm" data-calendar-range>Add range</button>
-    </div>
-  </details>
   <p role="alert" data-calendar-error hidden></p>
   <div class="calendar-selection-buttons">
     <button type="submit" name="action" value="remove" class="btn btn-secondary btn-sm" disabled>Clear Events</button>

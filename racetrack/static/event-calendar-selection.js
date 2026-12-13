@@ -14,10 +14,12 @@ if (calendar) {
   const links = [...calendar.querySelectorAll('nav a')].map(link => [link, link.href])
   const limit = 366
   const dayLength = 86400000
-  const dateParam = new URLSearchParams(location.search).get('selected') || ''
+  const params = new URLSearchParams(location.search)
+  const dateParam = params.get('selected') || ''
+  const anchorParam = params.get('anchor') || ''
   let selected = new Set(dateParam.split(',').filter(validDate).slice(0, limit))
   let selecting = selected.size > 0
-  let anchor = ''
+  let anchor = selecting && validDate(anchorParam) ? anchorParam : ''
   let drag = null
   let suppressClick = false
 
@@ -56,7 +58,10 @@ if (calendar) {
     }
     for (const [link, original] of links) {
       const url = new URL(original)
-      if (selecting && dates) url.searchParams.set('selected', dates)
+      if (selecting && dates) {
+        url.searchParams.set('selected', dates)
+        if (anchor) url.searchParams.set('anchor', anchor)
+      }
       link.href = url.href
     }
   }
@@ -100,23 +105,6 @@ if (calendar) {
   })
   clear.addEventListener('click', reset)
 
-  controls.querySelector('[data-calendar-range]').addEventListener('click', () => {
-    const first = controls.querySelector('[data-calendar-from]').value
-    const last = controls.querySelector('[data-calendar-through]').value
-    if (!validDate(first) || !validDate(last) || first > last) {
-      showError('Choose a start date and an end date on or after it.')
-      return
-    }
-    addRange(first, last)
-  })
-
-  controls.addEventListener('keydown', event => {
-    if (event.key === 'Enter' && event.target.type === 'date') {
-      event.preventDefault()
-      controls.querySelector('[data-calendar-range]').click()
-    }
-  })
-
   grid.addEventListener('click', event => {
     if (!selecting) return
     const cell = event.target.closest('[data-calendar-date]')
@@ -137,13 +125,14 @@ if (calendar) {
 
   grid.addEventListener('pointerdown', event => {
     suppressClick = false
-    if (!selecting || event.button !== 0 || event.pointerType !== 'mouse') return
+    if (!selecting || event.button !== 0 || !event.isPrimary) return
+    if (event.pointerType !== 'mouse' && !event.target.closest('[data-calendar-day-button]')) return
     const cell = event.target.closest('[data-calendar-date]')
-    if (cell) drag = { first: cell.dataset.calendarDate, last: cell.dataset.calendarDate, moved: false }
+    if (cell) drag = { pointerId: event.pointerId, first: cell.dataset.calendarDate, last: cell.dataset.calendarDate, moved: false }
   })
 
   window.addEventListener('pointermove', event => {
-    if (!drag) return
+    if (drag?.pointerId !== event.pointerId) return
     const cell = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-calendar-date]')
     const last = cell?.dataset.calendarDate
     if (!last || last === drag.last) return
@@ -153,8 +142,8 @@ if (calendar) {
     if (preview) render(preview)
   })
 
-  window.addEventListener('pointerup', () => {
-    if (!drag) return
+  window.addEventListener('pointerup', event => {
+    if (drag?.pointerId !== event.pointerId) return
     const { first, last, moved } = drag
     drag = null
     if (moved) {
@@ -164,8 +153,8 @@ if (calendar) {
     }
   })
 
-  window.addEventListener('pointercancel', () => {
-    if (!drag) return
+  window.addEventListener('pointercancel', event => {
+    if (drag?.pointerId !== event.pointerId) return
     drag = null
     render()
   })

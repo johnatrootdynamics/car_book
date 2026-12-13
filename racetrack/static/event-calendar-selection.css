@@ -11,8 +11,7 @@
 }
 
 .calendar-selection-top,
-.calendar-selection-buttons,
-.calendar-range > div {
+.calendar-selection-buttons {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
@@ -21,9 +20,6 @@
 
 .calendar-selection-top { justify-content: space-between; }
 .calendar-selection-top p { margin: 3px 0 0; color: var(--ui-muted); font-size: .8rem; }
-.calendar-range summary { width: fit-content; color: var(--brand-accent); cursor: pointer; font-size: .8rem; font-weight: 700; }
-.calendar-range > div { margin-top: 8px; align-items: end; }
-.calendar-range label { display: grid; gap: 3px; }
 [data-calendar-error] { margin: 0; color: var(--brand-danger); }
 
 [data-event-calendar].is-selecting .unified-calendar-grid { user-select: none; }
@@ -45,6 +41,7 @@
   font: inherit;
   font-weight: 750;
   cursor: pointer;
+  touch-action: none;
 }
 
 .calendar-day-select[aria-pressed="true"] { background: var(--ui-primary); color: #fff; border-color: var(--ui-primary); }
