@@ -109,7 +109,11 @@ def _refresh_locked(policy, today):
         occupied = {day for (day,) in db.session.query(Event.event_date).filter(
             Event.track_id == track_id, Event.event_date >= today, Event.event_date < end,
         ).with_for_update(read=True).all()}
-        occupied.update(slot.slot_date for slot in slots if slot.id in bookings or (slot.is_active and not slot.automatic))
+        occupied.update(slot.slot_date for slot in slots if slot.id in bookings)
+        manual_by_date = {}
+        for slot in slots:
+            if slot.is_active and not slot.automatic:
+                manual_by_date.setdefault(slot.slot_date, []).append(slot)
         overrides = {row.date: row for row in PrivateRentalDateOverride.query.filter(
             PrivateRentalDateOverride.track_id == track_id,
             PrivateRentalDateOverride.date >= today,
@@ -118,8 +122,13 @@ def _refresh_locked(policy, today):
         for offset in range(policy.booking_days):
             day = today + timedelta(days=offset)
             override = overrides.get(day)
-            if day not in occupied and not (override and override.blocked):
-                open_days[day] = override or policy
+            if day in occupied or (override and override.blocked):
+                continue
+            terms = override or policy
+            if any(slot.start_time < terms.end_time and slot.end_time > terms.start_time
+                   for slot in manual_by_date.get(day, ())):
+                continue
+            open_days[day] = terms
 
     exact = {(slot.slot_date, slot.start_time, slot.end_time): slot for slot in slots}
     keep = set()
@@ -187,6 +196,12 @@ def save_rental_override(track_id, day, action, values):
     slots = _day_slots(track_id, day)
     if active_bookings_by_slot([slot.id for slot in slots], for_update=True):
         raise RentalInviteError("This day has a booking or an active checkout.", "date_reserved", 409)
+    if action == "custom" and any(
+        slot.is_active and not slot.automatic
+        and slot.start_time < terms["end_time"] and slot.end_time > terms["start_time"]
+        for slot in slots
+    ):
+        raise RentalInviteError("These hours overlap a manually added opening. Choose another time.", "rental_conflict", 409)
     override = _day_override(track_id, day)
     if action == "reset":
         if override:
@@ -198,13 +213,6 @@ def save_rental_override(track_id, day, action, values):
         override.blocked = action == "block"
         for key, value in terms.items():
             setattr(override, key, value)
-    if action == "custom":
-        for slot in slots:
-            if not slot.automatic:
-                if (slot.start_time, slot.end_time) == (terms["start_time"], terms["end_time"]):
-                    slot.automatic = True
-                else:
-                    slot.is_active = False
     _refresh_locked(policy, rental_today())
     db.session.commit()
 

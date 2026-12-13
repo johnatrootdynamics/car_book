@@ -52,8 +52,8 @@
             {% set activity = namespace(reserved=false) %}
             {% for slot in slots_by_date.get(day, []) %}{% if bookings_by_slot.get(slot.id) %}{% set activity.reserved = true %}{% endif %}{% endfor %}
             <div class="rental-calendar-day {% if day.month != calendar.first.month %}outside-month{% endif %} {% if day == today %}is-today{% endif %} {% if day.isoformat() == selected_day %}is-selected{% endif %}" role="gridcell" data-rental-preview-day="{{ day.isoformat() }}" data-rental-preview-closed="{{ 'true' if day_event or activity.reserved or (day_override and day_override.blocked) else 'false' }}">
-              {% if rental_policy.enabled and day >= today %}
-                <a href="{{ url_for('employee.private_rentals', month=calendar.month_value, day=day.isoformat(), _anchor='rental-day-settings') }}" aria-label="{{ day.strftime('%B %-d, %Y') }}" {% if day.isoformat() == selected_day %}aria-current="date"{% endif %}>{{ day.day }}</a>
+              {% if today <= day <= last_selectable_day %}
+                <a href="{{ url_for('employee.private_rentals', month=calendar.month_value, day=day.isoformat(), _anchor='rental-add-opening') }}" aria-label="{{ day.strftime('%B %-d, %Y') }}" {% if day.isoformat() == selected_day %}aria-current="date"{% endif %}>{{ day.day }}</a>
               {% else %}
                 <time datetime="{{ day }}">{{ day.day }}</time>
               {% endif %}
@@ -78,27 +78,8 @@
       </div>
     </section>
 
-    {% if rental_policy.enabled %}
-    <section class="card rental-planning-card" id="rental-day-settings">
-      <h3>Change or block a date</h3>
-      {% set selected_override = rental_policy.overrides.get(selected_day) %}
-      <form class="form-grid" method="post" action="{{ url_for('employee.private_rental_override', month=calendar.month_value) }}">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <label>Date <input type="date" name="date" value="{{ selected_day }}" min="{{ today.isoformat() }}" required></label>
-        {% with terms=selected_override if selected_override and not selected_override.blocked else rental_policy %}
-          {% include "employee/_rental_calendar_terms.html" %}
-        {% endwith %}
-        <div class="rental-rule-actions">
-          <button class="btn" type="submit" name="action" value="custom">Save date override</button>
-          <button class="btn btn-secondary" type="submit" name="action" value="block" formnovalidate>Block date</button>
-          <button class="btn btn-secondary" type="submit" name="action" value="reset" formnovalidate>Use defaults</button>
-        </div>
-      </form>
-    </section>
-    {% endif %}
-
-    <aside class="card rental-slot-form-card">
-      <div class="rental-form-heading"><span>New availability</span><h3>Add rental availability</h3></div>
+    <aside class="card rental-slot-form-card" id="rental-add-opening">
+      <div class="rental-form-heading"><h3>Add an opening</h3></div>
       <form method="post" class="form-grid" data-enhanced>
         {{ form.hidden_tag() }}
         {% if form.errors %}
@@ -121,8 +102,11 @@
           <label>{{ form.price.label }} {{ form.price(min='0', step='0.01') }}</label>
           <label>{{ form.driver_limit.label }} {{ form.driver_limit(min='1', max='500', step='1') }}</label>
         </div>
-        <p class="rental-form-note">Dates with overlapping events or rentals are skipped.</p>
-        {{ form.submit(class_='btn') }}
+        <p class="rental-form-note">Choose hours that fit around existing openings and events.</p>
+        <div class="rental-rule-actions">
+          {{ form.submit(class_='btn', value='Add opening') }}
+          {% if rental_policy.enabled %}<a class="btn btn-secondary" href="#rental-day-settings">Change default hours or block a date</a>{% endif %}
+        </div>
       </form>
       {% if skipped_dates %}
         <details open>
@@ -133,6 +117,25 @@
         </details>
       {% endif %}
     </aside>
+
+    {% if rental_policy.enabled %}
+    <section class="card rental-planning-card" id="rental-day-settings">
+      <h3>Change default hours or block a date</h3>
+      {% set selected_override = rental_policy.overrides.get(selected_day) %}
+      <form class="form-grid" method="post" action="{{ url_for('employee.private_rental_override', month=calendar.month_value) }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Date <input type="date" name="date" value="{{ selected_day }}" min="{{ today.isoformat() }}" max="{{ last_selectable_day.isoformat() }}" required></label>
+        {% with terms=selected_override if selected_override and not selected_override.blocked else rental_policy %}
+          {% include "employee/_rental_calendar_terms.html" %}
+        {% endwith %}
+        <div class="rental-rule-actions">
+          <button class="btn" type="submit" name="action" value="custom">Save default hours for this date</button>
+          <button class="btn btn-secondary" type="submit" name="action" value="block" formnovalidate>Block date</button>
+          <button class="btn btn-secondary" type="submit" name="action" value="reset" formnovalidate>Use defaults</button>
+        </div>
+      </form>
+    </section>
+    {% endif %}
   </div>
 
   <section class="card rental-upcoming-card">

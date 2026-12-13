@@ -39,7 +39,7 @@ export function RentalPolicyEditor({ policy, mode, day, today, busy, onSave, onC
   });
 
   return <Card style={{ gap: 12 }}>
-    <Text accessibilityRole="header" style={ui.title}>{automatic ? 'Automatic private days' : 'Change or block a date'}</Text>
+    <Text accessibilityRole="header" style={ui.title}>{automatic ? 'Automatic private days' : 'Change default hours or block a date'}</Text>
     {automatic ? <>
       <View style={ui.between}>
         <Text style={ui.body}>Automatically open private days</Text>
@@ -61,7 +61,7 @@ export function RentalPolicyEditor({ policy, mode, day, today, busy, onSave, onC
     <NativeDateTimeField label="End time" mode="time" value={dateFromTime(terms.end_time)} onChange={value => value && setTerms(previous => ({ ...previous, end_time: timeValue(value) }))} />
     <View><Text style={ui.label}>Price (USD)</Text><Field accessibilityLabel="Price (USD)" value={terms.price} onChangeText={price => setTerms(previous => ({ ...previous, price }))} keyboardType="decimal-pad" /></View>
     <View><Text style={ui.label}>Driver limit</Text><Field accessibilityLabel="Driver limit" value={driverLimit} onChangeText={setDriverLimit} keyboardType="number-pad" /></View>
-    <Button title={automatic ? 'Save availability defaults' : 'Save date override'} onPress={() => save()} disabled={busy} />
+    <Button title={automatic ? 'Save availability defaults' : 'Save default hours for this date'} onPress={() => save()} disabled={busy} />
     {!automatic ? <>
       <Button title="Block date" tone="secondary" onPress={() => save('block')} disabled={busy} />
       {policy.overrides[date] ? <Button title="Use defaults" tone="secondary" onPress={() => save('reset')} disabled={busy} /> : null}

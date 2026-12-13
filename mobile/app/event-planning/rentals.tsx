@@ -244,21 +244,21 @@ export default function RentalAvailabilityScreen() {
       {selectedEvents.map(event => <View key={`event-${event.id}`} style={styles.dateItem}><View style={[styles.dateMark, { backgroundColor: palette.navy }]} /><View style={{ flex: 1 }}><Text style={styles.itemTitle}>{event.name}</Text><Text style={ui.body}>{timeRange(event.start_time, event.end_time)} · Existing event</Text></View></View>)}
       {selectedSlots.map(slot => <View key={`slot-${slot.id}`} style={styles.dateItem}><View style={[styles.dateMark, { backgroundColor: statusColor(slot.status) }]} /><View style={{ flex: 1 }}><Text style={styles.itemTitle}>{slot.name}</Text><Text style={ui.body}>{clockLabel(slot.start_time)}–{clockLabel(slot.end_time)} · {money(slot.price)}</Text></View>{slot.status === 'booked' && slot.booking ? <ManageBooking id={slot.booking.id} name={slot.name} /> : <Status value={slot.status} />}</View>)}
       {!selectedEvents.length && !selectedSlots.length ? <Text style={styles.help}>No scheduled events or rental windows on this date.</Text> : null}
-      {data.policy?.enabled && policyEditor !== 'override' ? <Button title="Change or block this date" tone="secondary" onPress={() => setPolicyEditor('override')} disabled={busy} /> : null}
+      {data.policy?.enabled && policyEditor !== 'override' ? <Button title="Change default hours or block date" tone="secondary" onPress={() => setPolicyEditor('override')} disabled={busy} /> : null}
     </Card> : null}
     {data.policy && !multiple && policyEditor === 'override' ? <RentalPolicyEditor
       key={selectedValue} mode="override" today={data.today} day={selectedValue}
       policy={data.policy} busy={busy} onSave={savePolicy} onClose={() => setPolicyEditor(null)}
     /> : null}
 
-    <SectionTitle title="Add availability" />
+    <SectionTitle title="Add an opening" />
     <Card style={styles.formCard}>
       {multiple ? <Text style={styles.help}>These hours, price, and driver limit apply to each selected date. Overlapping dates are skipped.</Text> : null}
       <LabeledField label="Slot name" value={name} onChangeText={setName} maxLength={120} />
       {!multiple ? <NativeDateTimeField label="Available date" value={dateFromValue(selectedValue)} mode="date" minimumDate={dateFromValue(data.today)} onChange={value => value && !busy && selectDay(dateValue(value))} /> : null}
       <View style={styles.twoColumn}><View style={styles.column}><NativeDateTimeField label="Start time" value={startTime} mode="time" onChange={value => value && setStartTime(value)} /></View><View style={styles.column}><NativeDateTimeField label="End time" value={endTime} mode="time" onChange={value => value && setEndTime(value)} /></View></View>
       <View style={styles.twoColumn}><View style={styles.column}><LabeledField label="Price (USD)" value={price} onChangeText={setPrice} keyboardType="decimal-pad" /></View><View style={styles.column}><LabeledField label="Driver limit" value={driverLimit} onChangeText={setDriverLimit} keyboardType="number-pad" /></View></View>
-      <Button title={busy ? 'Publishing…' : multiple && dates.length ? `Publish ${dateCount(dates.length)}` : 'Publish rental availability'} onPress={create} disabled={busy || loading || !dates.length || Boolean(range)} />
+      <Button title={busy ? 'Publishing…' : multiple && dates.length ? `Publish ${dateCount(dates.length)}` : 'Add opening'} onPress={create} disabled={busy || loading || !dates.length || Boolean(range)} />
       {notice && multiple ? <Notice tone="success" text={notice} /> : null}
       {multiple && skippedDates.length ? <View style={styles.skippedDates}>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: showSkipped }} onPress={() => setShowSkipped(value => !value)} style={styles.selectionAction}>

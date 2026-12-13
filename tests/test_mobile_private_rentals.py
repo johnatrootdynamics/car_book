@@ -429,6 +429,62 @@ class MobilePrivateRentalsTest(unittest.TestCase):
                 self.assertNotIn(public_day, open_days)
                 self.assertNotIn(blocked_day, open_days)
 
+    def test_adding_openings_preserves_automatic_hours_and_other_dates(self):
+        first = (self.today + timedelta(days=92)).isoformat()
+        second = (self.today + timedelta(days=93)).isoformat()
+        terms = {"start_time": "09:00", "end_time": "12:00", "price": "250", "driver_limit": 12}
+        month = first[:7]
+        with patch("racetrack.services.rental_calendar_service.rental_today",
+                   return_value=self.today + timedelta(days=92)):
+            before = self.client.put(self.staff_route + f"/automatic?month={month}", headers=self.staff_headers,
+                                     json={**terms, "enabled": True, "booking_days": 2})
+            self.assertEqual(before.status_code, 200, before.json)
+            first_default = next(row["id"] for row in before.json["slots"] if row["date"] == first)
+            afternoon = {**terms, "name": "Afternoon", "start_time": "12:00", "end_time": "17:00"}
+            for day in (first, second):
+                created = self.client.post(self.staff_route, headers=self.staff_headers, json={**afternoon, "date": day})
+                self.assertEqual(created.status_code, 201, created.json)
+
+            staff = self.client.get(self.staff_route + f"?month={month}", headers=self.staff_headers)
+            driver = self.client.get(f"{self.route}/private-rentals", headers=self.driver_headers)
+            self.assertEqual(staff.status_code, 200, staff.json)
+            self.assertEqual(driver.status_code, 200, driver.json)
+            self.assertEqual([row["start_time"] for row in staff.json["slots"] if row["date"] == first],
+                             ["09:00", "12:00"])
+            openings = [row for row in driver.json["rentals"] if row["date"] in (first, second)]
+            self.assertEqual([(row["date"], row["start_time"]) for row in openings],
+                             [(first, "09:00"), (first, "12:00"), (second, "09:00"), (second, "12:00")])
+            self.assertEqual(openings[0]["id"], first_default)
+
+    def test_changing_default_hours_preserves_manually_added_openings(self):
+        today = self.today + timedelta(days=92)
+        with self.app.app_context():
+            manual = self.slot("Manual afternoon", 92, hour=13)
+            manual_id = manual.id
+            db.session.commit()
+        terms = {"start_time": "09:00", "end_time": "12:00", "price": "250", "driver_limit": 12}
+        with patch("racetrack.services.rental_calendar_service.rental_today", return_value=today):
+            enabled = self.client.put(self.staff_route + "/automatic", headers=self.staff_headers,
+                                      json={**terms, "enabled": True, "booking_days": 2})
+            self.assertEqual(enabled.status_code, 200, enabled.json)
+            route = self.staff_route + "/override"
+            override = {**terms, "action": "custom", "date": today.isoformat(), "start_time": "10:00"}
+            result = self.client.put(route, headers=self.staff_headers, json=override)
+            self.assertEqual(result.status_code, 200, result.json)
+            self.assertEqual([(row["start_time"], row["end_time"]) for row in result.json["slots"]
+                              if row["date"] == today.isoformat()], [("10:00", "12:00"), ("13:00", "14:00")])
+            for start, end in (("11:00", "13:30"), ("13:00", "14:00")):
+                overlap = self.client.put(route, headers=self.staff_headers,
+                                          json={**override, "start_time": start, "end_time": end})
+                self.assertEqual(overlap.status_code, 409, overlap.json)
+                self.assertEqual(overlap.json["error"], "rental_conflict")
+            with self.app.app_context():
+                manual = db.session.get(PrivateRentalSlot, manual_id)
+                self.assertTrue(manual.is_active)
+                self.assertFalse(manual.automatic)
+                default = PrivateRentalSlot.query.filter_by(slot_date=today, automatic=True, is_active=True).one()
+                self.assertEqual(default.start_time, time(10))
+
     @patch("racetrack.user_routes._safe_send_email")
     def test_driver_can_book_an_automatic_day_and_close_it_to_other_drivers(self, send_email):
         with patch("racetrack.services.rental_calendar_service.rental_today",
