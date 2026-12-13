@@ -148,7 +148,7 @@ export default function RentalAvailabilityScreen() {
 
   return <Screen>
     <BackButton onPress={goBack} />
-    <Hero eyebrow="Office staff" title="Rental availability" subtitle="Choose dates and publish private track rental hours." />
+    <Hero eyebrow="Office staff" title="Private day availability" subtitle="Choose dates and publish private track rental hours." />
     {notice && !multiple ? <Notice tone="success" text={notice} /> : null}
     {error ? <Notice tone="error" text={error} /> : null}
 

@@ -83,14 +83,17 @@ export default function EventsScreen() {
   </View>;
 
   return <Screen header={tabs}>
-    {office ? <Pressable
-      accessibilityRole="button"
-      onPress={() => router.push(privateView ? '/event-planning/rentals' : '/event-planning/new')}
-      style={({ pressed }) => [styles.tool, pressed && styles.pressed]}
-    >
-      <Text style={styles.toolLabel}>{privateView ? 'Manage rental availability' : 'Create event'}</Text>
-      <Text style={styles.arrow} accessible={false}>›</Text>
-    </Pressable> : null}
+    {office ? <View style={styles.section}>
+      {!privateView ? <Button title="Create event" onPress={() => router.push('/event-planning/new')} /> : null}
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => router.push('/event-planning/rentals')}
+        style={({ pressed }) => [styles.tool, pressed && styles.pressed]}
+      >
+        <Text style={styles.toolLabel}>Set private day availability</Text>
+        <Text style={styles.arrow} accessible={false}>›</Text>
+      </Pressable>
+    </View> : null}
 
     {driver && privateView ? <>
       {invitations.length ? <View style={styles.section}>
@@ -182,8 +185,8 @@ const styles = StyleSheet.create({
   tabTextSelected: { color: palette.accent },
   invitationBadge: { color: palette.canvas, backgroundColor: palette.accent, fontSize: 11, lineHeight: 16, minWidth: 16, paddingHorizontal: 4, borderRadius: 8, overflow: 'hidden', fontWeight: '900', textAlign: 'center' },
   section: { gap: 8 },
-  tool: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 13, borderRadius: 8, backgroundColor: palette.accentSoft },
-  toolLabel: { color: palette.accent, fontSize: 14, fontWeight: '800' },
+  tool: { minHeight: 44, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, paddingHorizontal: 13, paddingVertical: 6, borderRadius: 8, backgroundColor: palette.accentSoft },
+  toolLabel: { flexShrink: 1, color: palette.accent, fontSize: 14, fontWeight: '800' },
   list: { paddingVertical: 0, paddingHorizontal: 12 },
   row: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 10 },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: palette.line },
