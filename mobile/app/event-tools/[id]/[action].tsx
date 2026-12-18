@@ -2,7 +2,7 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Image, Modal, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { NativeDateTimeField } from '@/components/planning';
 import { Button, Card, Empty, Field, Loading, Screen, SectionTitle, ui } from '@/components/ui';
@@ -162,10 +162,10 @@ function GeneralPanel({ eventId, data, onData }: PanelProps) {
       <DetailRow label="Date" value={eventDate(general.date)} />
       <DetailRow label="Time" value={`${clockLabel(general.start_time)} – ${clockLabel(general.end_time)}`} />
       <DetailRow label="Layout" value={general.layout.name} />
+      {general.waiver ? <EventWaiverRow eventId={eventId} waiver={general.waiver} onData={onData} /> : null}
       <DetailRow label="Run voting" value={general.run_voting_enabled ? 'Enabled' : 'Off'} />
       {general.layout.image_url ? <Image source={{ uri: general.layout.image_url }} style={styles.layoutImage} /> : null}
     </Card>
-    {general.waiver ? <EventWaiverPanel eventId={eventId} waiver={general.waiver} onData={onData} /> : null}
     <SectionTitle title="Admission & capacity" />
     <View style={styles.statGrid}>
       <Stat label="Driver" value={money(general.driver_price)} detail={capacityLabel(general.driver_capacity, data.event.availability?.driver)} />
@@ -175,7 +175,7 @@ function GeneralPanel({ eventId, data, onData }: PanelProps) {
   </>;
 }
 
-function EventWaiverPanel({ eventId, waiver, onData }: {
+function EventWaiverRow({ eventId, waiver, onData }: {
   eventId: string;
   waiver: NonNullable<General['waiver']>;
   onData: PanelProps['onData'];
@@ -188,18 +188,19 @@ function EventWaiverPanel({ eventId, waiver, onData }: {
   const [error, setError] = useState('');
   const options = waiver.options.filter(option => option.id !== waiver.current_id);
 
-  async function replace(waiverId: number) {
+  async function replace() {
+    if (selected === undefined || saving) return;
     setSaving(true);
     setError('');
     try {
       const body = await api<OperationData>(`/staff/events/${eventId}/operations/waiver`, {
         method: 'PATCH',
-        body: JSON.stringify({ waiver_id: waiverId, waiver_revision: waiver.revision, confirm_waiver_reset: true }),
+        body: JSON.stringify({ waiver_id: selected, waiver_revision: waiver.revision, confirm_waiver_reset: true }),
       });
       onData(body);
       setEditing(false);
       setSelected(undefined);
-      setMessage('Waiver replaced. Drivers must sign again.');
+      setMessage('Waiver replaced.');
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Could not replace the waiver.');
     } finally {
@@ -207,36 +208,59 @@ function EventWaiverPanel({ eventId, waiver, onData }: {
     }
   }
 
-  function confirm() {
-    if (selected === undefined) return;
-    Alert.alert('Replace the event waiver?', waiver.warning, [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Replace waiver', style: 'destructive', onPress: () => { void replace(selected); } },
-    ]);
+  function close() {
+    if (saving) return;
+    setEditing(false);
+    setSelected(undefined);
+    setError('');
   }
 
-  return <Card style={styles.formCard}>
-    <View style={ui.between}>
-      <View style={styles.column}>
-        <Text style={styles.cardTitle}>Driver waiver</Text>
-        <Text style={ui.body}>{waiver.title ?? 'No waiver assigned'}</Text>
+  return <>
+    <View style={[styles.detailRow, styles.waiverRow]}>
+      <Text style={ui.body}>Driver waiver</Text>
+      <View style={styles.waiverValue}>
+        <Text style={styles.detailValue}>{waiver.title ?? 'No waiver assigned'}</Text>
+        {options.length ? <Pressable accessibilityRole="button" accessibilityLabel="Change driver waiver"
+          hitSlop={8} onPress={() => { setEditing(true); setMessage(''); }}>
+          <Text style={styles.actionText}>Change</Text>
+        </Pressable> : null}
       </View>
-      {options.length ? <Pressable accessibilityRole="button" disabled={saving} onPress={() => {
-        setEditing(!editing);
-        setSelected(undefined);
-        setError('');
-        setMessage('');
-      }}><Text style={styles.actionText}>{editing ? 'Cancel' : 'Change waiver'}</Text></Pressable> : null}
     </View>
-    {message ? <Notice tone="success" text={message} /> : null}
-    {error ? <Notice tone="error" text={error} /> : null}
-    {editing ? <>
-      <Text style={styles.hint}>{waiver.warning}</Text>
-      <View style={styles.choices}>{options.map(option => <Choice key={option.id} label={option.title}
-        selected={option.id === selected} onPress={() => { if (!saving) setSelected(option.id); }} />)}</View>
-      <Button title={saving ? 'Replacing…' : 'Replace waiver'} disabled={saving || selected === undefined} onPress={confirm} />
-    </> : null}
-  </Card>;
+    {message ? <Text style={styles.waiverSuccess} accessibilityLiveRegion="polite">{message}</Text> : null}
+    {editing ? <Modal transparent visible animationType="fade" onRequestClose={close}>
+      <View style={styles.waiverBackdrop}>
+        <Card style={styles.waiverDialog}>
+          <ScrollView style={styles.waiverScroll} contentContainerStyle={styles.waiverContent}
+            accessibilityViewIsModal>
+            <Text accessibilityRole="header" style={styles.cardTitle}>Change driver waiver</Text>
+            <View>
+              <Text style={ui.label}>New waiver</Text>
+              <View style={styles.waiverChoices} accessibilityRole="radiogroup">
+                {options.map(option => <Pressable key={option.id} accessibilityRole="radio"
+                  accessibilityState={{ checked: option.id === selected, disabled: saving }}
+                  disabled={saving} onPress={() => setSelected(option.id)}
+                  style={[styles.waiverChoice, selected === option.id && styles.waiverChoiceSelected]}>
+                  <Text style={styles.waiverChoiceTitle}>{option.title}</Text>
+                  <View style={[styles.waiverRadio, selected === option.id && styles.waiverRadioSelected]} />
+                </Pressable>)}
+              </View>
+            </View>
+            <View style={styles.waiverWarning}>
+              <SymbolView name={{ ios: 'exclamationmark.triangle', android: 'warning', web: 'warning' }}
+                tintColor={palette.warning} size={17} accessible={false} />
+              <Text style={styles.waiverWarningText}>{waiver.warning}</Text>
+            </View>
+            {error ? <Notice tone="error" text={error} /> : null}
+            <View style={styles.waiverActions}>
+              <View style={styles.column}><Button title="Cancel" tone="secondary" disabled={saving} onPress={close} /></View>
+              <View style={styles.column}><Button title={saving ? 'Replacing…' : 'Replace waiver'} tone="danger"
+                disabled={saving || selected === undefined} onPress={replace} /></View>
+            </View>
+          </ScrollView>
+        </Card>
+      </View>
+    </Modal> : null}
+  </>;
 }
 
 function ParticipantsPanel({ eventId, data, onData }: PanelProps) {
@@ -408,6 +432,22 @@ const styles = StyleSheet.create({
   notice: { borderRadius: 14, padding: 14 }, successNotice: { backgroundColor: palette.greenSoft }, errorNotice: { backgroundColor: palette.redSoft }, noticeText: { fontWeight: '800', lineHeight: 19 }, successText: { color: palette.green }, errorText: { color: palette.red },
   summaryCard: { gap: 2 }, cardTitle: { color: palette.ink, fontSize: 17, fontWeight: '900' }, actionText: { color: palette.accent, fontWeight: '900' }, deleteText: { color: palette.red, fontWeight: '900' }, disabledText: { color: palette.muted }, detailRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 15, paddingTop: 12, marginTop: 10, borderTopWidth: 1, borderTopColor: palette.line }, detailValue: { color: palette.ink, fontWeight: '800', textAlign: 'right', flexShrink: 1 }, layoutImage: { width: '100%', height: 180, borderRadius: 14, marginTop: 14, resizeMode: 'cover' },
   formCard: { gap: 14 }, twoColumn: { flexDirection: 'row', gap: 10 }, column: { flex: 1 }, hint: { color: palette.muted, fontSize: 12, lineHeight: 17 }, choices: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 }, choice: { borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surface, borderRadius: 999, paddingHorizontal: 13, paddingVertical: 9 }, choiceSelected: { borderColor: palette.accent, backgroundColor: palette.accentSoft }, choiceText: { color: palette.muted, fontWeight: '800' }, choiceTextSelected: { color: palette.accent }, switchRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingTop: 4 },
+  waiverRow: { alignItems: 'center' },
+  waiverValue: { flex: 1, gap: 10, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
+  waiverSuccess: { color: palette.green, fontSize: 12, textAlign: 'right', marginTop: 4 },
+  waiverBackdrop: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 18, backgroundColor: 'rgba(4, 10, 20, .72)' },
+  waiverDialog: { width: '100%', maxWidth: 440, maxHeight: '88%', borderRadius: 10 },
+  waiverScroll: { flexGrow: 0 },
+  waiverContent: { gap: 14 },
+  waiverChoices: { gap: 6 },
+  waiverChoice: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 45, paddingVertical: 9, paddingHorizontal: 12, borderRadius: 6, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.canvas },
+  waiverChoiceSelected: { borderColor: palette.accent, backgroundColor: palette.accentSoft },
+  waiverChoiceTitle: { flex: 1, color: palette.ink, fontSize: 14, fontWeight: '700' },
+  waiverRadio: { width: 17, height: 17, borderRadius: 9, borderWidth: 1, borderColor: palette.muted },
+  waiverRadioSelected: { borderWidth: 5, borderColor: palette.accent },
+  waiverWarning: { flexDirection: 'row', gap: 8, padding: 10, borderRadius: 7, backgroundColor: palette.warningSoft },
+  waiverWarningText: { flex: 1, color: palette.warning, fontSize: 13, lineHeight: 19 },
+  waiverActions: { flexDirection: 'row', gap: 8 },
   statGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 }, stat: { flexGrow: 1, minWidth: '30%', padding: 14 }, statLabel: { color: palette.muted, fontSize: 11, fontWeight: '900', textTransform: 'uppercase', letterSpacing: .6 }, statValue: { color: palette.ink, fontSize: 21, fontWeight: '900', marginTop: 5 }, statDetail: { color: palette.muted, fontSize: 11, marginTop: 2 },
   resultCount: { color: palette.muted, fontSize: 12, fontWeight: '800' }, personCard: { gap: 13 }, personHead: { flexDirection: 'row', alignItems: 'center', gap: 11 }, personName: { color: palette.ink, fontSize: 16, fontWeight: '900', flexShrink: 1 }, personEmail: { color: palette.muted, fontSize: 12, marginTop: 2 }, arrow: { color: palette.accent, fontSize: 26 }, statusLine: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 12 },
   avatar: { width: 48, height: 48, borderRadius: 15, overflow: 'hidden', backgroundColor: palette.navy, alignItems: 'center', justifyContent: 'center' }, avatarSmall: { width: 38, height: 38, borderRadius: 12 }, avatarImage: { width: '100%', height: '100%', resizeMode: 'cover' }, avatarText: { color: 'white', fontWeight: '900', fontSize: 15 }, avatarTextSmall: { fontSize: 12 }, pill: { borderRadius: 999, paddingHorizontal: 9, paddingVertical: 5, alignSelf: 'flex-start' }, pillText: { fontSize: 10, fontWeight: '900' }, pillSuccess: { backgroundColor: palette.greenSoft }, pillSuccessText: { color: palette.green }, pillDanger: { backgroundColor: palette.redSoft }, pillDangerText: { color: palette.red }, pillNeutral: { backgroundColor: palette.accentSoft }, pillNeutralText: { color: palette.accent },

@@ -1,0 +1,73 @@
+.event-general-row.event-waiver-row {
+  grid-column: 1 / -1;
+  justify-content: space-between;
+  gap: 8px 14px;
+  border-top: 1px solid var(--ui-border);
+  border-right: 0;
+}
+.event-waiver-value {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow-wrap: anywhere;
+}
+.event-waiver-value strong {
+  margin-inline-end: 6px;
+}
+.event-waiver-row .btn {
+  flex-shrink: 0;
+  margin-inline-start: auto;
+}
+
+.event-waiver-dialog {
+  width: min(440px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 20px;
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+  color: var(--ui-text);
+  background: var(--ui-surface);
+}
+.event-waiver-dialog::backdrop {
+  background: rgb(4 10 20 / 72%);
+}
+.event-waiver-dialog h3 {
+  margin: 0;
+  font-size: 1.1rem;
+}
+.event-waiver-dialog .stack-form {
+  gap: 14px;
+  margin: 0;
+}
+.event-waiver-dialog select {
+  width: 100%;
+  margin-top: 5px;
+}
+.event-waiver-warning {
+  display: flex;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--brand-warning-border);
+  border-radius: 7px;
+  background: var(--brand-warning-soft);
+  color: var(--brand-warning);
+  font-size: .84rem;
+  line-height: 1.45;
+}
+.event-waiver-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .event-waiver-value strong {
+    display: block;
+    margin-inline-end: 0;
+  }
+}

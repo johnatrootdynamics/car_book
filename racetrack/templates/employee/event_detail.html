@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block page_styles %}
+  {% if view == 'general' %}<link rel="stylesheet" href="{{ url_for('static', filename='event-waiver.css') }}">{% endif %}
+{% endblock %}
 {% block content %}
 <div class="event-workspace">
   <header class="event-page-header">
@@ -25,6 +28,7 @@
     <section class="card event-view-card">
       {% if view == 'general' %}
         {% set selected_layout_name = event.track_layout.name if event.track_layout else 'Default Track Layout' %}
+        {% set replacements = waiver_options|rejectattr('id', 'equalto', current_waiver.id if current_waiver else none)|list if is_office_staff else [] %}
         <form method="post" action="{{ url_for('employee.event_edit', event_id=event.id) }}" enctype="multipart/form-data" class="form-grid" data-enhanced data-general-form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
           {% set ns = namespace(half_hour_options=[]) %}
@@ -49,6 +53,17 @@
             <p class="event-general-row"><i class="bi bi-map"></i> <strong>Layout:</strong> {{ selected_layout_name }}</p>
             {% if is_office_staff and event.event_type != 'private' %}<p class="event-general-row"><i class="bi bi-cash-stack"></i> <strong>Prices:</strong> Driver {{ '$%.2f'|format(event.driver_price_cents / 100) }} · Spectator {{ '$%.2f'|format(event.spectator_price_cents / 100) }} · Vendor {{ '$%.2f'|format(event.vendor_price_cents / 100) }}</p>{% endif %}
             {% if is_office_staff %}<p class="event-general-row"><i class="bi bi-people"></i> <strong>Capacity:</strong> Driver {{ event_capacity.driver.sold }} / {{ event_capacity.driver.capacity if not event_capacity.driver.unlimited else 'Unlimited' }}{% if event.event_type != 'private' %} · Spectator {{ event_capacity.spectator.sold }} / {{ event_capacity.spectator.capacity if not event_capacity.spectator.unlimited else 'Unlimited' }} · Vendor {{ event_capacity.vendor.sold }} / {{ event_capacity.vendor.capacity if not event_capacity.vendor.unlimited else 'Unlimited' }}{% else %} · Driver-only private event{% endif %}</p>{% endif %}
+            <div id="event-waiver" class="event-general-row event-waiver-row">
+              <div class="event-waiver-value">
+                <i class="bi bi-file-earmark-text" aria-hidden="true"></i>
+                <div><strong>Driver waiver</strong> <span>{{ current_waiver.title if current_waiver else 'No waiver assigned' }}</span></div>
+              </div>
+              {% if replacements %}
+                <button type="button" class="btn btn-secondary btn-sm" aria-haspopup="dialog" data-waiver-open>Change waiver</button>
+              {% elif is_office_staff %}
+                <a class="btn btn-secondary btn-sm" href="{{ url_for('employee.waiver_template_builder') }}">Manage templates</a>
+              {% endif %}
+            </div>
           </div>
           {% if is_office_staff %}<div class="event-run-voting-setting general-static {{ 'enabled' if event.run_voting_enabled else '' }}" data-static data-run-voting-setting data-url="{{ url_for('employee.event_run_voting', event_id=event.id) }}" data-csrf-token="{{ csrf_token() }}" data-enabled="{{ '1' if event.run_voting_enabled else '0' }}"><div><i class="bi {{ 'bi-hand-thumbs-up-fill' if event.run_voting_enabled else 'bi-hand-thumbs-up' }}" data-run-voting-icon></i><span><strong>Audience run voting</strong><small data-run-voting-copy>{{ 'Voting is on. Ticketed attendees can rate each run once.' if event.run_voting_enabled else 'Voting is off. Enable it when you want attendees to rate runs.' }}</small></span></div><button class="btn btn-sm {{ 'btn-secondary' if event.run_voting_enabled else '' }}" type="button" data-run-voting-toggle>{{ 'Disable voting' if event.run_voting_enabled else 'Enable voting' }}</button></div>{% endif %}
 
@@ -137,33 +152,30 @@
             <img src="{{ layout_img }}" alt="{{ selected_layout_name }}" style="max-width:420px;width:100%;border-radius:10px;border:1px solid var(--border);margin-top:8px;">
           {% endif %}
         </form>
-        <section id="event-waiver" class="card">
-          <h3>Driver waiver</h3>
-          <p>{{ current_waiver.title if current_waiver else 'No waiver assigned' }}</p>
-          {% if is_office_staff %}
-            {% set replacements = waiver_options|rejectattr('id', 'equalto', current_waiver.id if current_waiver else none)|list %}
-            {% if replacements %}
-              <details>
-                <summary>Change waiver</summary>
-                <form class="stack-form" method="post" action="{{ url_for('employee.event_waiver_update', event_id=event.id) }}">
-                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                  <input type="hidden" name="waiver_revision" value="{{ event.waiver_revision }}">
-                  <label>New driver waiver
-                    <select name="waiver_id" required>
-                      <option value="">Choose a waiver</option>
-                      {% for waiver in replacements %}<option value="{{ waiver.id }}">{{ waiver.title }}</option>{% endfor %}
-                    </select>
-                  </label>
-                  <p class="flash flash-warning">{{ waiver_replacement_warning }}</p>
-                  <label class="inline"><input type="checkbox" name="confirm_waiver_reset" value="1" required> I understand that every driver must sign again.</label>
-                  <div><button class="btn" type="submit">Replace waiver</button></div>
-                </form>
-              </details>
-            {% else %}
-              <a href="{{ url_for('employee.waiver_template_builder') }}">Manage waiver templates</a>
-            {% endif %}
-          {% endif %}
-        </section>
+        {% if replacements %}
+          <dialog class="event-waiver-dialog" id="event-waiver-dialog" aria-labelledby="event-waiver-title" aria-describedby="event-waiver-warning">
+            <form method="post" action="{{ url_for('employee.event_waiver_update', event_id=event.id) }}" class="stack-form" data-enhanced>
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <input type="hidden" name="waiver_revision" value="{{ event.waiver_revision }}">
+              <input type="hidden" name="confirm_waiver_reset" value="1">
+              <h3 id="event-waiver-title">Change driver waiver</h3>
+              <label for="event-waiver-select">New waiver
+                <select id="event-waiver-select" name="waiver_id" required autofocus>
+                  <option value="">Choose a waiver</option>
+                  {% for waiver in replacements %}<option value="{{ waiver.id }}">{{ waiver.title }}</option>{% endfor %}
+                </select>
+              </label>
+              <p id="event-waiver-warning" class="event-waiver-warning">
+                <i class="bi bi-exclamation-triangle" aria-hidden="true"></i>
+                <span>{{ waiver_replacement_warning }}</span>
+              </p>
+              <div class="event-waiver-actions">
+                <button type="button" class="btn btn-secondary" data-waiver-cancel>Cancel</button>
+                <button type="submit" class="btn btn-danger" data-waiver-submit disabled>Replace waiver</button>
+              </div>
+            </form>
+          </dialog>
+        {% endif %}
         <script>
           (function () {
             const form = document.querySelector('[data-general-form]')
@@ -176,6 +188,21 @@
               staticNodes.forEach((node) => { node.hidden = true })
               editNodes.forEach((node) => { node.hidden = false })
               editBtn.hidden = true
+            })
+          })()
+          ;(function () {
+            const trigger = document.querySelector('[data-waiver-open]')
+            if (!trigger) return
+            const dialog = document.getElementById('event-waiver-dialog')
+            const form = dialog.querySelector('form')
+            const select = form.elements.waiver_id
+            const submit = form.querySelector('[data-waiver-submit]')
+            trigger.addEventListener('click', () => dialog.showModal())
+            dialog.querySelector('[data-waiver-cancel]').addEventListener('click', () => dialog.close())
+            select.addEventListener('change', () => { submit.disabled = !select.value })
+            dialog.addEventListener('close', () => {
+              form.reset()
+              submit.disabled = true
             })
           })()
           ;(function () {
