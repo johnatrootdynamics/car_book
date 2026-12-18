@@ -1,9 +1,10 @@
 {% extends "base.html" %}
 {% from 'user/_rental_track_logo.html' import rental_track_logo with context %}
-{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261218') }}">{% endblock %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261218-event-views') }}">{% endblock %}
 {% block content %}
 {% set calendar_url = 'user.private_rental_calendar' %}
 <div class="driver-rental-page">
+  {% set active_event_view = 'explore' %}{% include 'user/_event_views.html' %}
   <header class="driver-rental-section">
     <a class="driver-rental-back" href="{{ url_for('user.private_rental_tracks') }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> Choose a track</a>
     <div class="driver-rental-heading">{{ rental_track_logo(track) }}<h1>{{ track.name }}</h1></div>

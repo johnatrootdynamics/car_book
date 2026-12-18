@@ -4,7 +4,7 @@
     <div><span><i class="bi bi-calendar3" aria-hidden="true"></i> Event calendar</span><h3>{{ calendar.label }}</h3></div>
     <nav aria-label="Event calendar months">
       <a href="{{ url_for(calendar_endpoint, month=calendar.previous_value, q=q|default('')) }}" aria-label="Previous month"><i class="bi bi-chevron-left"></i></a>
-      <a href="{{ url_for(calendar_endpoint) }}">Today</a>
+      <a href="{{ calendar_reset_url|default(url_for(calendar_endpoint)) }}">Today</a>
       <a href="{{ url_for(calendar_endpoint, month=calendar.next_value, q=q|default('')) }}" aria-label="Next month"><i class="bi bi-chevron-right"></i></a>
     </nav>
     {% if bulk_select %}<button class="btn btn-secondary btn-sm" type="button" aria-pressed="false" data-calendar-select hidden>Select dates</button>{% endif %}

@@ -437,6 +437,14 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertIn(b"check-in QR code", details.data)
         self.assertNotIn(b"Rental total", details.data)
         self.assertNotIn(b"Copy link", details.data)
+        my_events = web.get("/user/spectator/events?view=mine", base_url=origin)
+        self.assertIn(b'class="spectator-event-row owned-event-link is-private-day"', my_events.data)
+        self.assertIn(b'class="owned-event-type">Private day', my_events.data)
+        self.assertIn(b"Unlisted reservation", my_events.data)
+        explore = web.get("/user/spectator/events", base_url=origin)
+        self.assertNotIn(b"Unlisted reservation", explore.data)
+        private_days = web.get("/user/private-rentals", base_url=origin)
+        self.assertIn(b'href="/user/spectator/events" aria-current="location">Explore events', private_days.data)
         send_email.assert_called_once()
 
     def test_office_can_publish_dates_across_months_and_review_skipped_conflicts(self):

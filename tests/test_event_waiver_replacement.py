@@ -169,6 +169,13 @@ class EventWaiverReplacementTest(unittest.TestCase):
         listing = self.client.get("/user/spectator/events", base_url=self.origin).get_data(as_text=True)
         self.assertIn("Driver + spectator tickets", listing)
         self.assertIn("No tickets yet", listing)
+        self.assertIn('href="/user/spectator/events" aria-current="page">Explore events', listing)
+        self.assertIn('href="/user/private-rentals"', listing)
+        self.assertIn('role="search"', listing)
+        self.assertIn('class="event-explore-calendar"', listing)
+        search = self.client.get("/user/spectator/events?q=Separate+track+day", base_url=self.origin).get_data(as_text=True)
+        self.assertIn("Separate track day", search)
+        self.assertNotIn("Waiver replacement test", search)
         self.assertNotIn("driver-sidebar-account", listing)
         self.assertIn("side-notifications", listing)
         response = self.client.get(path, base_url=self.origin, follow_redirects=True)
@@ -204,6 +211,9 @@ class EventWaiverReplacementTest(unittest.TestCase):
         self.assertIn("Past events", my_events)
         self.assertIn("Waiver replacement test", my_events)
         self.assertNotIn("Separate track day", my_events)
+        self.assertIn('href="/user/spectator/events?view=mine" aria-current="page">My events', my_events)
+        self.assertIn('class="spectator-event-row owned-event-link is-public-day"', my_events)
+        self.assertIn('class="owned-event-type">Public day', my_events)
 
     def test_replacement_requires_office_access_same_track_confirmation_and_current_revision(self):
         self.assertEqual(self.replace(self.new_template, role="staff").status_code, 403)
