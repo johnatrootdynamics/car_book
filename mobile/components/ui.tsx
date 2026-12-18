@@ -1,18 +1,24 @@
 import { PropsWithChildren, ReactNode } from 'react';
 import { useSegments } from 'expo-router';
-import { ActivityIndicator, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleProp, StyleSheet, Text, TextInput, TextInputProps, View, ViewStyle, type ScrollViewProps } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { palette, shadow } from '@/lib/theme';
 import { BrandLogo } from '@/components/BrandLogo';
 
-export function Screen({ children, scroll = true, showBrand = false, header, footer }: PropsWithChildren<{ scroll?: boolean; showBrand?: boolean; header?: ReactNode; footer?: ReactNode }>) {
+export function Screen({ children, scroll = true, showBrand = false, header, footer, keyboardShouldPersistTaps }: PropsWithChildren<{
+  scroll?: boolean;
+  showBrand?: boolean;
+  header?: ReactNode;
+  footer?: ReactNode;
+  keyboardShouldPersistTaps?: ScrollViewProps['keyboardShouldPersistTaps'];
+}>) {
   const segments = useSegments();
   const firstSegment = String(segments[0] || '');
   const ownsTopSafeArea = !firstSegment || firstSegment === '(tabs)' || firstSegment === 'login' || firstSegment === 'change-password';
   const brand = showBrand ? <View style={styles.brandBar}><BrandLogo width={190} /></View> : null;
   const contentStyle = [styles.content, header ? styles.contentWithHeader : null];
-  const content = scroll ? <ScrollView contentContainerStyle={contentStyle}>{brand}{children}</ScrollView> : <View style={contentStyle}>{brand}{children}</View>;
+  const content = scroll ? <ScrollView contentContainerStyle={contentStyle} keyboardShouldPersistTaps={keyboardShouldPersistTaps}>{brand}{children}</ScrollView> : <View style={contentStyle}>{brand}{children}</View>;
   return <SafeAreaView edges={ownsTopSafeArea ? ['top'] : []} style={styles.screen}>
     {header ? <View style={styles.screenHeader}>{header}</View> : null}
     {content}

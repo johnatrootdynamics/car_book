@@ -2,16 +2,16 @@ import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { MonthCalendar } from '@/components/MonthCalendar';
 import { RentalTrackList } from '@/components/RentalTrackList';
 import { Button, Card, Empty, Loading, Screen, SectionTitle, ui } from '@/components/ui';
-import { calendarDays, dateFromValue, dateValue, shiftMonth } from '@/lib/calendar';
+import { dateValue } from '@/lib/calendar';
 import { eventDate, money, timeLabel } from '@/lib/format';
 import { palette } from '@/lib/theme';
-import type { RentalAvailability, RentalSlot } from '@/lib/types';
+import type { RentalAvailability, RentalSlot, TrackEvent } from '@/lib/types';
 import { useAuth } from '@/providers/AuthProvider';
 
-const weekdays = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const monthLabel = new Intl.DateTimeFormat('en-US', { month: 'long', year: 'numeric' });
+type RentalInvitation = { event: TrackEvent; host: { username: string } };
 
 export default function RentalCalendarScreen() {
   const { trackId, trackName } = useLocalSearchParams<{ trackId?: string; trackName?: string }>();
@@ -39,9 +39,13 @@ export default function RentalCalendarScreen() {
   </Screen>;
   if (!availability) return <Loading />;
   if (!Number.isSafeInteger(selectedTrackId) || selectedTrackId <= 0) {
-    return <Screen><RentalTrackList rentals={availability.rentals} onSelect={track => router.setParams({
-      trackId: String(track.id), trackName: track.name,
-    })} /></Screen>;
+    return <Screen>
+      <RentalInvitations />
+      <RentalTrackList rentals={availability.rentals} onSelect={track => router.push({
+        pathname: '/private-rentals',
+        params: { trackId: String(track.id), trackName: track.name },
+      })} />
+    </Screen>;
   }
 
   const slots = availability.rentals.filter(slot => slot.track.id === selectedTrackId);
@@ -79,34 +83,15 @@ function TrackCalendar({ title, today, slots }: { title: string; today: string; 
   return <Screen>
     <Text accessibilityRole="header" style={ui.title}>{title}</Text>
 
-    <Card style={styles.calendar}>
-      <View style={ui.between}>
-        <Text accessibilityRole="header" style={ui.title}>{monthLabel.format(dateFromValue(`${month}-01`))}</Text>
-        <View style={styles.monthButtons}>
-          <MonthButton label="Previous month" arrow="‹" disabled={month <= currentMonth} onPress={() => changeMonth(shiftMonth(month, -1))} />
-          <MonthButton label="Next month" arrow="›" disabled={month >= lastMonth} onPress={() => changeMonth(shiftMonth(month, 1))} />
-        </View>
-      </View>
-      <View style={styles.grid}>
-        {weekdays.map(label => <Text key={label} style={[styles.column, styles.weekday]}>{label}</Text>)}
-        {calendarDays(month).map(cell => {
-          const available = cell.inMonth && dateSlots.has(cell.value);
-          const selected = available && cell.value === day;
-          return <View key={cell.value} style={styles.column}>
-            {cell.inMonth ? <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`${eventDate(cell.value)}${available ? ', rental times available' : ', unavailable'}`}
-              accessibilityState={{ selected, disabled: !available }}
-              disabled={!available}
-              style={[styles.day, available && styles.available, selected && styles.selected]}
-              onPress={() => setSelectedDay(cell.value)}
-            ><Text style={[styles.dayText, available && styles.accent]}>{cell.day}</Text>
-              {available ? <View style={styles.dot} /> : null}
-            </Pressable> : <View style={styles.day} />}
-          </View>;
-        })}
-      </View>
-    </Card>
+    <MonthCalendar
+      month={month}
+      firstMonth={currentMonth}
+      lastMonth={lastMonth}
+      dayLabels={new Map([...dateSlots.keys()].map(value => [value, 'rental times available']))}
+      selectedDay={day}
+      onMonthChange={changeMonth}
+      onDaySelect={setSelectedDay}
+    />
 
     {day ? <SectionTitle title={eventDate(day)} /> : null}
     {times.length ? <Card style={styles.times}>
@@ -128,26 +113,46 @@ function TrackCalendar({ title, today, slots }: { title: string; today: string; 
   </Screen>;
 }
 
-function MonthButton({ label, arrow, disabled, onPress }: { label: string; arrow: string; disabled: boolean; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} disabled={disabled} onPress={onPress} style={[styles.monthButton, disabled && styles.inactive]}>
-    <Text style={styles.monthArrow}>{arrow}</Text>
-  </Pressable>;
+function RentalInvitations() {
+  const { api } = useAuth();
+  const [invitations, setInvitations] = useState<RentalInvitation[]>([]);
+  const [error, setError] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useFocusEffect(useCallback(() => {
+    const controller = new AbortController();
+    setError(false);
+    api<{ invitations: RentalInvitation[] }>('/driver/private-rentals/invitations', { signal: controller.signal })
+      .then(result => { if (!controller.signal.aborted) setInvitations(result.invitations); })
+      .catch(() => { if (!controller.signal.aborted) setError(true); });
+    return () => controller.abort();
+  }, [api, reload]));
+
+  return <>
+    {invitations.length ? <View style={ui.gap}>
+      <SectionTitle title="Private day invitations" />
+      <Card style={styles.times}>
+        {invitations.map(({ event, host }, index) => <Pressable
+          key={event.id}
+          accessibilityRole="button"
+          style={({ pressed }) => [styles.timeRow, index > 0 && styles.divider, pressed && styles.pressed]}
+          onPress={() => router.push({
+            pathname: '/private-rentals/invite/[token]', params: { token: String(event.id), source: 'account' },
+          })}
+        >
+          <View style={styles.timeCopy}>
+            <Text style={styles.choiceText}>{event.name}</Text>
+            <Text style={ui.body}>{eventDate(event.date)} · {event.track.name} · From @{host.username}</Text>
+          </View>
+          <Text accessible={false} style={styles.accent}>›</Text>
+        </Pressable>)}
+      </Card>
+    </View> : null}
+    {error ? <Button title="Retry loading invitations" tone="secondary" onPress={() => setReload(value => value + 1)} /> : null}
+  </>;
 }
 
 const styles = StyleSheet.create({
-  calendar: { padding: 10, gap: 9 },
-  monthButtons: { flexDirection: 'row', gap: 4 },
-  monthButton: { alignItems: 'center', justifyContent: 'center', width: 44, height: 44, borderRadius: 9, backgroundColor: palette.surfaceRaised },
-  monthArrow: { color: palette.ink, fontSize: 24, lineHeight: 27 },
-  inactive: { opacity: .45 },
-  grid: { flexDirection: 'row', flexWrap: 'wrap' },
-  column: { width: '14.28%', padding: 1 },
-  weekday: { textAlign: 'center', color: palette.muted, fontSize: 11, fontWeight: '700', paddingVertical: 7 },
-  day: { alignItems: 'center', justifyContent: 'center', minHeight: 44, gap: 3, borderRadius: 8, borderWidth: 1, borderColor: 'transparent' },
-  dayText: { color: palette.muted, fontSize: 14, fontWeight: '700' },
-  available: { backgroundColor: palette.surfaceRaised },
-  selected: { borderColor: palette.accent, backgroundColor: palette.accentSoft },
-  dot: { width: 4, height: 4, borderRadius: 2, backgroundColor: palette.accent },
   times: { paddingVertical: 0 },
   timeRow: { minHeight: 60, paddingVertical: 12, flexDirection: 'row', alignItems: 'center', gap: 8 },
   timeCopy: { flex: 1, gap: 3 },
