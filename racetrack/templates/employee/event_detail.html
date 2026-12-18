@@ -137,6 +137,33 @@
             <img src="{{ layout_img }}" alt="{{ selected_layout_name }}" style="max-width:420px;width:100%;border-radius:10px;border:1px solid var(--border);margin-top:8px;">
           {% endif %}
         </form>
+        <section id="event-waiver" class="card">
+          <h3>Driver waiver</h3>
+          <p>{{ current_waiver.title if current_waiver else 'No waiver assigned' }}</p>
+          {% if is_office_staff %}
+            {% set replacements = waiver_options|rejectattr('id', 'equalto', current_waiver.id if current_waiver else none)|list %}
+            {% if replacements %}
+              <details>
+                <summary>Change waiver</summary>
+                <form class="stack-form" method="post" action="{{ url_for('employee.event_waiver_update', event_id=event.id) }}">
+                  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                  <input type="hidden" name="waiver_revision" value="{{ event.waiver_revision }}">
+                  <label>New driver waiver
+                    <select name="waiver_id" required>
+                      <option value="">Choose a waiver</option>
+                      {% for waiver in replacements %}<option value="{{ waiver.id }}">{{ waiver.title }}</option>{% endfor %}
+                    </select>
+                  </label>
+                  <p class="flash flash-warning">{{ waiver_replacement_warning }}</p>
+                  <label class="inline"><input type="checkbox" name="confirm_waiver_reset" value="1" required> I understand that every driver must sign again.</label>
+                  <div><button class="btn" type="submit">Replace waiver</button></div>
+                </form>
+              </details>
+            {% else %}
+              <a href="{{ url_for('employee.waiver_template_builder') }}">Manage waiver templates</a>
+            {% endif %}
+          {% endif %}
+        </section>
         <script>
           (function () {
             const form = document.querySelector('[data-general-form]')

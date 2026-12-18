@@ -14,6 +14,7 @@ from .models import (
     ScannerDevice, ScannerObservation, TrackCarStatus, Track,
     TrackRun, TrackRunParticipant, db,
 )
+from .services.waiver_service import event_waiver_status
 from .services.payment_service import payment_is_confirmed
 
 
@@ -103,6 +104,9 @@ def _driver_eligibility(event, tag):
             ticket.amount_cents, ticket.provider_transaction_id,
         ):
             return False, "Driver ticket is not paid"
+    waiver_state, _ = event_waiver_status(event, registration.user_id, lock=True, replacement_only=True)
+    if waiver_state == "missing":
+        return False, "Driver must sign the new event waiver"
     inspection = Inspection.query.filter_by(event_registration_id=registration.id).first()
     if not inspection or not inspection.passed:
         return False, "Event inspection has not been passed"
@@ -250,9 +254,10 @@ def observations():
             desired_state = device.role == "track_entrance"
             if not state.changed_at or observed_at >= state.changed_at:
                 event = _event_for_observation(device.track_id, observed_at)
-                eligible, eligibility_reason = _driver_eligibility(event, tag)
                 was_eligible = state.is_eligible
                 if desired_state:
+                    db.session.query(Track.id).filter(Track.id == device.track_id).with_for_update().one()
+                    eligible, eligibility_reason = _driver_eligibility(event, tag)
                     state.event_id = event.id if event else None
                     state.is_eligible = eligible
                     state.eligibility_reason = eligibility_reason

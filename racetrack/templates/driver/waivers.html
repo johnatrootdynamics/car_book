@@ -34,12 +34,12 @@
             <td>{{ w.waiver_template.title }}</td>
             <td>{{ w.event.event_name if w.event else '-' }}</td>
             <td>
-              <span class="badge badge-{{ w.status }}" data-waiver-status>{{ w.status|upper }}</span>
+              <span class="badge badge-{{ w.status }}" data-waiver-status>{{ 'REPLACED' if w.status == 'voided' else w.status|upper }}</span>
             </td>
             <td>{{ w.sent_at or '-' }}</td>
             <td data-waiver-signed>{{ w.signed_at or '-' }}</td>
             <td data-waiver-action>
-              {% if w.status != 'signed' %}
+              {% if w.status not in ['signed', 'voided'] %}
                 {% if w.boldsign_document_id %}<a class="btn btn-secondary btn-sm" href="{{ url_for('waiver.driver_sign_waiver', driver_waiver_id=w.id) }}">Sign</a>{% else %}<form class="waiver-table-action-form" method="post" action="{{ url_for('waiver.send_driver_waiver', waiver_template_id=w.waiver_template_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% if w.event_id %}<input type="hidden" name="event_id" value="{{ w.event_id }}">{% endif %}<button class="btn btn-secondary btn-sm" type="submit">Sign</button></form>{% endif %}
               {% endif %}
               {% if w.signed_pdf_url %}
@@ -68,7 +68,7 @@
   const watchId = panel.dataset.watchId;
   const watchMessage = panel.querySelector('[data-waiver-watch-message]');
   const syncLabel = panel.querySelector('[data-waiver-sync-label]');
-  const terminalStatuses = new Set(['signed', 'declined', 'expired', 'failed']);
+  const terminalStatuses = new Set(['signed', 'declined', 'expired', 'failed', 'voided']);
   let timer;
 
   if (watchId && watchMessage) watchMessage.hidden = false;
@@ -79,7 +79,7 @@
 
     const status = row.querySelector('[data-waiver-status]');
     if (status) {
-      status.textContent = record.status.toUpperCase();
+      status.textContent = record.status === 'voided' ? 'REPLACED' : record.status.toUpperCase();
       status.className = `badge badge-${record.status}`;
     }
 
@@ -89,8 +89,8 @@
     }
 
     const action = row.querySelector('[data-waiver-action]');
-    if (action && record.status === 'signed') {
-      action.querySelectorAll('a[href*="/sign"]').forEach((link) => link.remove());
+    if (action && ['signed', 'voided'].includes(record.status)) {
+      action.querySelectorAll('a[href*="/sign"], form').forEach((element) => element.remove());
       if (record.signed_pdf_url && !action.querySelector('a[target="_blank"]')) {
         const pdf = document.createElement('a');
         pdf.className = 'btn btn-sm';
@@ -104,7 +104,9 @@
 
     if (watchId === String(record.id) && watchMessage && terminalStatuses.has(record.status)) {
       watchMessage.hidden = false;
-      if (record.status === 'signed') {
+      if (record.status === 'voided') {
+        window.location.replace(window.location.pathname);
+      } else if (record.status === 'signed') {
         watchMessage.className = 'flash flash-success';
         watchMessage.textContent = 'Waiver signed. You are all set.';
       } else {

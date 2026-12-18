@@ -114,7 +114,9 @@ from .services.ticket_service import (
     generate_ticket_code,
     ticket_verification_url,
 )
-from .services.waiver_service import required_waiver_template_for_event
+from .services.waiver_service import (
+    VOIDED_WAIVER, assign_event_waiver, event_waiver_status, required_waiver_template_for_event,
+)
 
 try:
     import stripe
@@ -835,6 +837,7 @@ def _create_driver_post_purchase_steps(driver_ticket_order):
     event = driver_ticket_order.event
     user = driver_ticket_order.buyer
     car = driver_ticket_order.car
+    db.session.refresh(event, with_for_update=True)
     reg = _ensure_event_registration(event, user, car)
 
     if event.event_type != "private" and not SocialPost.query.filter_by(event_registration_id=reg.id).first():
@@ -853,8 +856,6 @@ def _create_driver_post_purchase_steps(driver_ticket_order):
 
 
 def _ensure_driver_event_waivers(event, user):
-    from .models import DriverWaiver
-
     required_template = required_waiver_template_for_event(event)
     if not required_template and FORCED_BOLDSIGN_TEMPLATE_ID:
         fallback_template = TrackWaiverTemplate(
@@ -868,34 +869,13 @@ def _ensure_driver_event_waivers(event, user):
         db.session.flush()
         required_template = fallback_template
 
-    created_waiver_id = None
-    needs_waiver_action = False
-    if required_template:
-        template = required_template
-        exists = DriverWaiver.query.filter_by(
-            track_id=event.track_id,
-            driver_id=user.id,
-            event_id=event.id,
-            waiver_template_id=template.id,
-        ).first()
-        if not exists:
-            new_waiver = DriverWaiver(
-                track_id=event.track_id,
-                driver_id=user.id,
-                event_id=event.id,
-                waiver_template_id=template.id,
-                status="not_sent",
-            )
-            db.session.add(new_waiver)
-            db.session.flush()
-            needs_waiver_action = True
-            if created_waiver_id is None:
-                created_waiver_id = new_waiver.id
-        elif exists.status != "signed":
-            needs_waiver_action = True
-            if created_waiver_id is None:
-                created_waiver_id = exists.id
-    return needs_waiver_action, created_waiver_id
+    if not required_template:
+        return False, None
+    waiver = assign_event_waiver(event, user.id, required_template)
+    if waiver.status == "signed":
+        return False, None
+    db.session.flush()
+    return True, waiver.id
 
 
 def _finalize_driver_ticket_order(driver_ticket_order, transaction_id=None):
@@ -995,6 +975,7 @@ def _finalize_private_rental_booking(booking, transaction_id=None):
 def register_private_rental_guest(event, driver, car_id):
     if not event:
         raise RentalInviteError("This private day invitation is invalid.", "invalid_invite", 404)
+    db.session.refresh(event, with_for_update=True)
     registrations = EventRegistration.query.filter_by(event_id=event.id).with_for_update().all()
     if any(registration.user_id == driver.id for registration in registrations):
         return event
@@ -1759,26 +1740,15 @@ def event_hub(event_id):
     driver_event_status = None
     event_schedule_context = None
     if registration:
-        required_template = required_waiver_template_for_event(event)
-        waiver = None
-        if required_template:
-            waiver = DriverWaiver.query.filter(
-                DriverWaiver.driver_id == current_user.id,
-                DriverWaiver.waiver_template_id == required_template.id,
-                (DriverWaiver.event_id == event.id) | (DriverWaiver.event_id.is_(None)),
-            ).order_by(DriverWaiver.event_id.desc(), DriverWaiver.updated_at.desc()).first()
-            if not waiver:
-                waiver = DriverWaiver(
-                    track_id=event.track_id,
-                    driver_id=current_user.id,
-                    event_id=event.id,
-                    waiver_template_id=required_template.id,
-                    status="not_sent",
-                )
-                db.session.add(waiver)
-                db.session.commit()
-        waiver_complete = not required_template or bool(waiver and waiver.status == "signed")
-        pending_waiver = waiver if waiver and waiver.status != "signed" else None
+        waiver_state, waiver = event_waiver_status(event, current_user.id)
+        if waiver_state == "missing" and not waiver:
+            waiver_state, waiver = event_waiver_status(event, current_user.id, lock=True)
+            template = required_waiver_template_for_event(event)
+            if waiver_state == "missing" and not waiver and template:
+                waiver = assign_event_waiver(event, current_user.id, template)
+            db.session.commit()
+        waiver_complete = waiver_state in {"signed", "not_required"}
+        pending_waiver = waiver if not waiver_complete else None
         inspection = (
             Inspection.query.filter_by(event_registration_id=registration.id).first()
             if registration
@@ -2818,13 +2788,11 @@ def profile_settings():
     guard = require_user()
     if guard:
         return guard
-    from .models import DriverWaiver
-
     waivers = DriverWaiver.query.filter_by(driver_id=current_user.id).all()
     return render_template(
         "user/profile_settings.html",
         waiver_count=len(waivers),
-        pending_waiver_count=sum(1 for waiver in waivers if waiver.status != "signed"),
+        pending_waiver_count=sum(1 for waiver in waivers if waiver.status not in {"signed", VOIDED_WAIVER}),
         car_count=Car.query.filter_by(user_id=current_user.id).count(),
     )
 

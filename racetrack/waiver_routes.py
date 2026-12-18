@@ -1,7 +1,7 @@
 from datetime import datetime
 import os
 
-from flask import Blueprint, abort, current_app, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 
 from .models import DriverWaiver, Event, EventRegistration, TrackWaiverTemplate, db
@@ -11,7 +11,9 @@ from .services.boldsign_service import (
     send_waiver_from_template,
     verify_webhook_signature_details,
 )
-from .services.waiver_service import required_waiver_template_for_event
+from .services.waiver_service import (
+    VOIDED_WAIVER, assign_event_waiver, get_required_waiver_status, required_waiver_template_for_event,
+)
 
 
 waiver_bp = Blueprint("waiver", __name__)
@@ -19,7 +21,7 @@ FORCED_BOLDSIGN_TEMPLATE_ID = os.getenv(
     "BOLDSIGN_FORCED_TEMPLATE_ID", "e5c8f024-64df-4bdc-9142-3a04c01a154a"
 )
 BOLDSIGN_SIGNER_ROLE = os.getenv("BOLDSIGN_SIGNER_ROLE", "User")
-TERMINAL_WAIVER_STATUSES = {"signed", "declined", "expired", "failed"}
+TERMINAL_WAIVER_STATUSES = {"signed", "declined", "expired", "failed", VOIDED_WAIVER}
 BOLDSIGN_STATUS_MAP = {
     "sent": "sent",
     "delivered": "sent",
@@ -61,7 +63,7 @@ def _app_url(endpoint, **values):
 def _apply_waiver_status(waiver, payload, provider_status, signer_email=None):
     """Apply a BoldSign document status and return whether user-visible data changed."""
     mapped_status = BOLDSIGN_STATUS_MAP.get(_normalized_status(provider_status))
-    if not mapped_status:
+    if not mapped_status or waiver.status == VOIDED_WAIVER:
         return False
 
     changed = mapped_status != waiver.status
@@ -100,8 +102,9 @@ def _apply_waiver_status(waiver, payload, provider_status, signer_email=None):
 def _sync_waiver_from_provider(waiver):
     if not waiver.boldsign_document_id or waiver.status in TERMINAL_WAIVER_STATUSES:
         return False
+    document_id = waiver.boldsign_document_id
     try:
-        payload, status = get_document_status(waiver.boldsign_document_id)
+        payload, status = get_document_status(document_id)
     except Exception as exc:
         current_app.logger.warning(
             "BoldSign status lookup failed for waiver_id=%s document_id=%s error=%s",
@@ -109,6 +112,9 @@ def _sync_waiver_from_provider(waiver):
             waiver.boldsign_document_id,
             exc,
         )
+        return False
+    db.session.refresh(waiver, with_for_update=True)
+    if waiver.boldsign_document_id != document_id or waiver.status in TERMINAL_WAIVER_STATUSES:
         return False
     return _apply_waiver_status(waiver, payload, status)
 
@@ -134,7 +140,7 @@ def driver_waivers():
 @login_required
 def sync_driver_waivers():
     _require_user()
-    waivers = DriverWaiver.query.filter_by(driver_id=current_user.id).all()
+    waivers = DriverWaiver.query.filter_by(driver_id=current_user.id).order_by(DriverWaiver.id).all()
     updated = False
     for waiver in waivers:
         updated = _sync_waiver_from_provider(waiver) or updated
@@ -152,7 +158,7 @@ def driver_waiver_statuses():
     query = DriverWaiver.query.filter_by(driver_id=current_user.id)
     if waiver_id:
         query = query.filter_by(id=waiver_id)
-    waivers = query.all()
+    waivers = query.order_by(DriverWaiver.id).all()
 
     updated = False
     for waiver in waivers:
@@ -185,26 +191,32 @@ def driver_waiver_statuses():
 def send_driver_waiver(waiver_template_id):
     _require_user()
     template = TrackWaiverTemplate.query.filter_by(id=waiver_template_id).first_or_404()
-    event_id = request.form.get("event_id", type=int)
-    event = Event.query.filter_by(id=event_id, track_id=template.track_id).first() if event_id else None
-    if not template.is_active and (not event or event.waiver_template_id != template.id):
-        abort(404)
+    event = None
+    if "event_id" in request.form:
+        event_id = request.form.get("event_id", type=int)
+        event = Event.query.filter_by(id=event_id, track_id=template.track_id).populate_existing().with_for_update().first_or_404()
+        if not EventRegistration.query.filter_by(event_id=event.id, user_id=current_user.id).first():
+            abort(404)
+        required_template = required_waiver_template_for_event(event)
+        if not required_template or required_template.id != template.id:
+            return _replaced_waiver_redirect()
+        waiver = assign_event_waiver(event, current_user.id, template)
+    else:
+        if not template.is_active:
+            abort(404)
+        waiver = DriverWaiver.query.filter_by(
+            track_id=template.track_id, driver_id=current_user.id,
+            waiver_template_id=template.id, event_id=None,
+        ).populate_existing().with_for_update().first()
+        if not waiver:
+            waiver = DriverWaiver(track_id=template.track_id, driver_id=current_user.id, waiver_template_id=template.id)
+            db.session.add(waiver)
 
-    waiver = DriverWaiver.query.filter_by(
-        track_id=template.track_id,
-        driver_id=current_user.id,
-        waiver_template_id=template.id,
-        event_id=event.id if event else None,
-    ).first()
-    if not waiver:
-        waiver = DriverWaiver(
-            track_id=template.track_id,
-            driver_id=current_user.id,
-            event_id=event.id if event else None,
-            waiver_template_id=template.id,
-        )
-        db.session.add(waiver)
-        db.session.flush()
+    if waiver.status == "signed":
+        return redirect(url_for("waiver.driver_waivers"))
+    if waiver.boldsign_document_id and waiver.status in {"sent", "viewed"}:
+        return redirect(url_for("waiver.driver_sign_waiver", driver_waiver_id=waiver.id))
+    db.session.flush()
 
     redirect_url = _app_url("waiver.driver_waiver_return", driver_waiver_id=waiver.id)
     signer_name = f"{current_user.first_name} {current_user.last_name}".strip()
@@ -233,6 +245,7 @@ def send_driver_waiver(waiver_template_id):
         )
         waiver.boldsign_document_id = send_result.get("documentId") or send_result.get("id")
         waiver.boldsign_signer_email = current_user.email
+        waiver.signing_url = None
         waiver.status = "sent"
         waiver.sent_at = datetime.utcnow()
 
@@ -243,19 +256,12 @@ def send_driver_waiver(waiver_template_id):
         current_app.logger.exception("BoldSign send failed: %s", exc)
         return redirect(url_for("waiver.driver_waivers"))
 
-    if not waiver.signing_url and waiver.boldsign_document_id:
-        try:
-            sign_result = get_embedded_signing_link(
-                waiver.boldsign_document_id,
-                current_user.email,
-                redirect_url=redirect_url,
-            )
-            waiver.signing_url = sign_result.get("signLink") or sign_result.get("url")
-            db.session.commit()
-        except Exception as exc:
-            current_app.logger.warning("BoldSign embedded link fetch after send failed: %s", exc)
-
     return redirect(url_for("waiver.driver_sign_waiver", driver_waiver_id=waiver.id))
+
+
+def _replaced_waiver_redirect():
+    flash("That event waiver was replaced. Sign the current waiver for the event.", "warning")
+    return redirect(url_for("waiver.driver_waivers"))
 
 
 @waiver_bp.route("/driver/waivers/<int:driver_waiver_id>/sign")
@@ -263,27 +269,36 @@ def send_driver_waiver(waiver_template_id):
 def driver_sign_waiver(driver_waiver_id):
     _require_user()
     waiver = DriverWaiver.query.filter_by(id=driver_waiver_id, driver_id=current_user.id).first_or_404()
+    if waiver.status == VOIDED_WAIVER:
+        return _replaced_waiver_redirect()
     if waiver.status == "signed":
         return redirect(url_for("waiver.driver_waivers"))
 
     if waiver.boldsign_document_id:
+        document_id = waiver.boldsign_document_id
         try:
             redirect_url = _app_url(
                 "waiver.driver_waiver_return", driver_waiver_id=waiver.id
             )
             sign_result = get_embedded_signing_link(
-                waiver.boldsign_document_id,
+                document_id,
                 current_user.email,
                 redirect_url=redirect_url,
             )
             sign_url = sign_result.get("signLink") or sign_result.get("url")
-            if sign_url:
+            db.session.refresh(waiver, with_for_update=True)
+            if waiver.status == VOIDED_WAIVER:
+                return _replaced_waiver_redirect()
+            if sign_url and waiver.boldsign_document_id == document_id:
                 waiver.signing_url = sign_url
                 db.session.commit()
                 return redirect(sign_url)
         except Exception as exc:
             current_app.logger.warning("BoldSign embedded link refresh failed: %s", exc)
 
+    db.session.refresh(waiver, with_for_update=True)
+    if waiver.status == VOIDED_WAIVER:
+        return _replaced_waiver_redirect()
     if waiver.signing_url:
         return redirect(waiver.signing_url)
 
@@ -300,6 +315,8 @@ def driver_waiver_return(driver_waiver_id):
     ).first_or_404()
     if _sync_waiver_from_provider(waiver):
         db.session.commit()
+    if waiver.status == VOIDED_WAIVER:
+        return _replaced_waiver_redirect()
     return redirect(url_for("waiver.driver_waivers", watch=waiver.id))
 
 
@@ -357,7 +374,7 @@ def boldsign_webhook():
 
     waiver = None
     if document_id:
-        waiver = DriverWaiver.query.filter_by(boldsign_document_id=document_id).first()
+        waiver = DriverWaiver.query.filter_by(boldsign_document_id=document_id).populate_existing().with_for_update().first()
     if not waiver:
         metadata = (
             payload.get("metadata")
@@ -368,7 +385,7 @@ def boldsign_webhook():
         waiver_id = metadata.get("driverWaiverId") or metadata.get("driver_waiver_id")
         if waiver_id:
             try:
-                waiver = DriverWaiver.query.filter_by(id=int(waiver_id)).first()
+                waiver = DriverWaiver.query.filter_by(id=int(waiver_id)).populate_existing().with_for_update().first()
             except (TypeError, ValueError):
                 waiver = None
     if not waiver:
@@ -379,6 +396,8 @@ def boldsign_webhook():
         )
         return jsonify({"ok": True, "matched": False}), 200
 
+    if document_id and waiver.boldsign_document_id and document_id != waiver.boldsign_document_id:
+        return jsonify({"ok": True, "matched": False}), 200
     provider_status = data.get("status") or event_type
     _apply_waiver_status(waiver, payload, provider_status, signer_email=signer_email)
     db.session.commit()
@@ -396,25 +415,3 @@ def waiver_debug():
         abort(403)
     latest = DriverWaiver.query.order_by(DriverWaiver.updated_at.desc()).limit(20).all()
     return render_template("admin/waivers_debug.html", waivers=latest)
-
-
-def get_required_waiver_status(track_id, driver_id, event_id=None):
-    event = Event.query.filter_by(id=event_id, track_id=track_id).first() if event_id else None
-    required_template = required_waiver_template_for_event(event) if event else (
-        TrackWaiverTemplate.query.filter_by(
-            track_id=track_id, is_active=True, required_for_checkin=True
-        ).order_by(TrackWaiverTemplate.updated_at.desc(), TrackWaiverTemplate.id.desc()).first()
-    )
-    if not required_template:
-        return "not_required", None
-    query = DriverWaiver.query.filter(
-        DriverWaiver.track_id == track_id,
-        DriverWaiver.driver_id == driver_id,
-        DriverWaiver.waiver_template_id == required_template.id,
-    )
-    if event_id is not None:
-        query = query.filter((DriverWaiver.event_id == event_id) | (DriverWaiver.event_id.is_(None)))
-    waiver = query.order_by(DriverWaiver.updated_at.desc()).first()
-    if waiver and waiver.status == "signed":
-        return "signed", waiver
-    return "missing", waiver

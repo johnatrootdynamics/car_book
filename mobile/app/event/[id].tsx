@@ -29,9 +29,10 @@ type EventTool = {
 
 export default function EventDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { account, api } = useAuth();
+  const { account, api, openPortal } = useAuth();
   const [event, setEvent] = useState<Detail | null>(null);
   const [failed, setFailed] = useState(false);
+  const [waiverError, setWaiverError] = useState('');
   const [showQr, setShowQr] = useState(false);
 
   useFocusEffect(useCallback(() => {
@@ -93,6 +94,16 @@ export default function EventDetailScreen() {
       </View> : null}
       {event.registration ? <View style={styles.booked}><Text style={styles.bookedTitle}>You’re registered</Text><Text style={styles.bookedText}>{event.registration.car.label}{event.registration.checked_in_at ? ' · Checked in' : ''}</Text></View> : null}
     </Card>
+
+    {account?.type === 'user' && event.waiver_status === 'missing' ? <Card>
+      <Text style={ui.title}>Driver waiver required</Text>
+      <Text style={ui.body}>Sign the current waiver for this event before check-in or track entry.</Text>
+      <Button title="Sign event waiver" tone="secondary" onPress={() => {
+        setWaiverError('');
+        void openPortal(`/user/events/${event.id}/my-event`).catch(() => setWaiverError('Unable to open the event waiver.'));
+      }} />
+      {waiverError ? <Text accessibilityRole="alert" style={{ color: palette.red }}>{waiverError}</Text> : null}
+    </Card> : null}
 
     {account?.type === 'employee' ? <>
       <SectionTitle title="Event operations" />

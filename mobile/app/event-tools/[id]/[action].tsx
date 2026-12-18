@@ -19,6 +19,10 @@ type General = {
   driver_capacity: number; spectator_capacity: number; vendor_capacity: number;
   run_voting_enabled: boolean; thumbnail_url?: string | null;
   layout: Layout; layouts: Layout[];
+  waiver?: {
+    current_id: number | null; title: string | null; revision: number; warning: string;
+    options: { id: number; title: string }[];
+  };
 };
 type Layout = { id: number | null; name: string; image_url?: string | null };
 type Participant = {
@@ -52,7 +56,7 @@ type OperationData = {
 };
 
 const actionCopy: Record<Action, { eyebrow: string; title: string; subtitle: string }> = {
-  general: { eyebrow: 'Event setup', title: 'General & pricing', subtitle: 'Details, admission, capacity, layout, and audience voting.' },
+  general: { eyebrow: 'Event setup', title: 'General & pricing', subtitle: 'Details, admission, capacity, and the driver waiver.' },
   participants: { eyebrow: 'Event roster', title: 'Participants', subtitle: 'Driver, waiver, check-in, and inspection status in one place.' },
   schedule: { eyebrow: 'Track plan', title: 'Schedule', subtitle: 'Class run windows for this event.' },
   lanes: { eyebrow: 'Staging', title: 'Lineup lanes', subtitle: 'Publish the order and instructions drivers see before track entry.' },
@@ -161,6 +165,7 @@ function GeneralPanel({ eventId, data, onData }: PanelProps) {
       <DetailRow label="Run voting" value={general.run_voting_enabled ? 'Enabled' : 'Off'} />
       {general.layout.image_url ? <Image source={{ uri: general.layout.image_url }} style={styles.layoutImage} /> : null}
     </Card>
+    {general.waiver ? <EventWaiverPanel eventId={eventId} waiver={general.waiver} onData={onData} /> : null}
     <SectionTitle title="Admission & capacity" />
     <View style={styles.statGrid}>
       <Stat label="Driver" value={money(general.driver_price)} detail={capacityLabel(general.driver_capacity, data.event.availability?.driver)} />
@@ -168,6 +173,70 @@ function GeneralPanel({ eventId, data, onData }: PanelProps) {
       <Stat label="Vendor" value={money(general.vendor_price)} detail={capacityLabel(general.vendor_capacity, data.event.availability?.vendor)} />
     </View>
   </>;
+}
+
+function EventWaiverPanel({ eventId, waiver, onData }: {
+  eventId: string;
+  waiver: NonNullable<General['waiver']>;
+  onData: PanelProps['onData'];
+}) {
+  const { api } = useAuth();
+  const [editing, setEditing] = useState(false);
+  const [selected, setSelected] = useState<number>();
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+  const options = waiver.options.filter(option => option.id !== waiver.current_id);
+
+  async function replace(waiverId: number) {
+    setSaving(true);
+    setError('');
+    try {
+      const body = await api<OperationData>(`/staff/events/${eventId}/operations/waiver`, {
+        method: 'PATCH',
+        body: JSON.stringify({ waiver_id: waiverId, waiver_revision: waiver.revision, confirm_waiver_reset: true }),
+      });
+      onData(body);
+      setEditing(false);
+      setSelected(undefined);
+      setMessage('Waiver replaced. Drivers must sign again.');
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not replace the waiver.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  function confirm() {
+    if (selected === undefined) return;
+    Alert.alert('Replace the event waiver?', waiver.warning, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Replace waiver', style: 'destructive', onPress: () => { void replace(selected); } },
+    ]);
+  }
+
+  return <Card style={styles.formCard}>
+    <View style={ui.between}>
+      <View style={styles.column}>
+        <Text style={styles.cardTitle}>Driver waiver</Text>
+        <Text style={ui.body}>{waiver.title ?? 'No waiver assigned'}</Text>
+      </View>
+      {options.length ? <Pressable accessibilityRole="button" disabled={saving} onPress={() => {
+        setEditing(!editing);
+        setSelected(undefined);
+        setError('');
+        setMessage('');
+      }}><Text style={styles.actionText}>{editing ? 'Cancel' : 'Change waiver'}</Text></Pressable> : null}
+    </View>
+    {message ? <Notice tone="success" text={message} /> : null}
+    {error ? <Notice tone="error" text={error} /> : null}
+    {editing ? <>
+      <Text style={styles.hint}>{waiver.warning}</Text>
+      <View style={styles.choices}>{options.map(option => <Choice key={option.id} label={option.title}
+        selected={option.id === selected} onPress={() => { if (!saving) setSelected(option.id); }} />)}</View>
+      <Button title={saving ? 'Replacing…' : 'Replace waiver'} disabled={saving || selected === undefined} onPress={confirm} />
+    </> : null}
+  </Card>;
 }
 
 function ParticipantsPanel({ eventId, data, onData }: PanelProps) {
@@ -196,8 +265,10 @@ function ParticipantsPanel({ eventId, data, onData }: PanelProps) {
           <View style={{ flex: 1 }}><View style={ui.between}><Text style={styles.personName}>{participant.name}</Text><Pill text={`Class ${participant.driver_class}`} tone="neutral" /></View><Text style={ui.body}>{participant.car.label}</Text><Text style={styles.personEmail}>{participant.email}</Text></View>
           <Text style={styles.arrow}>›</Text>
         </Pressable>
-        <View style={styles.statusLine}><Pill text={participant.checked_in_at ? '✓ Checked in' : waiverReady ? 'Ready to check in' : 'Waiver needed'} tone={participant.checked_in_at ? 'success' : waiverReady ? 'neutral' : 'danger'} /><Pill text={inspectionLabel(participant.inspection_status)} tone={participant.inspection_status === 'passed' ? 'success' : participant.inspection_status === 'needs_attention' ? 'danger' : 'neutral'} /></View>
-        {!participant.checked_in_at ? <Button title={busy === participant.registration_id ? 'Checking in…' : waiverReady ? 'Check in driver' : 'Waiver required'} onPress={() => checkIn(participant)} disabled={!waiverReady || busy !== null} /> : <Button title={participant.inspection_status === 'not_started' ? 'Inspect vehicle' : 'Review inspection'} tone="secondary" onPress={() => router.push(`/inspection/${participant.registration_id}`)} />}
+        <View style={styles.statusLine}><Pill text={participant.checked_in_at ? '✓ Checked in' : waiverReady ? 'Ready to check in' : 'Waiver needed'} tone={participant.checked_in_at ? 'success' : waiverReady ? 'neutral' : 'danger'} />
+          {participant.checked_in_at && !waiverReady ? <Pill text="Waiver needed" tone="danger" /> : null}
+          <Pill text={inspectionLabel(participant.inspection_status)} tone={participant.inspection_status === 'passed' ? 'success' : participant.inspection_status === 'needs_attention' ? 'danger' : 'neutral'} /></View>
+        {!participant.checked_in_at ? <Button title={busy === participant.registration_id ? 'Checking in…' : waiverReady ? 'Check in driver' : 'Waiver required'} onPress={() => checkIn(participant)} disabled={!waiverReady || busy !== null} /> : <Button title={participant.inspection_status === 'not_started' ? 'Inspect vehicle' : 'Review inspection'} tone="secondary" disabled={!waiverReady} onPress={() => router.push(`/inspection/${participant.registration_id}`)} />}
       </Card>;
     }) : <Empty title="No matching drivers" detail="Try a different name, email, or vehicle." />}
   </>;

@@ -96,7 +96,10 @@ from .services.rental_service import (
 from .services.run_service import expire_stale_track_states
 from .services.ticket_service import ensure_order_ticket_codes, normalize_ticket_code
 from .services.track_logo_service import InvalidTrackLogo, TrackLogoStorageError, store_track_logo
-from .services.waiver_service import required_waiver_template_for_event
+from .services.waiver_service import (
+    WAIVER_REPLACEMENT_WARNING, EventWaiverChangeError, event_waiver_options,
+    event_waiver_status, replace_event_waiver, required_waiver_template_for_event,
+)
 
 
 employee_bp = Blueprint("employee", __name__, url_prefix="/employee")
@@ -231,26 +234,6 @@ def _resolve_event_waiver(provider_template_id, titles_by_provider_id):
         track_id=active_track_id(), boldsign_template_id=provider_template_id
     ).first()
     return template
-
-
-def _assign_event_waiver_to_registrations(event, template):
-    if not template:
-        return
-    for registration in event.registrations:
-        existing = DriverWaiver.query.filter_by(
-            track_id=event.track_id,
-            driver_id=registration.user_id,
-            event_id=event.id,
-            waiver_template_id=template.id,
-        ).first()
-        if not existing:
-            db.session.add(DriverWaiver(
-                track_id=event.track_id,
-                driver_id=registration.user_id,
-                event_id=event.id,
-                waiver_template_id=template.id,
-                status="not_sent",
-            ))
 
 
 def _get_or_create_track_driver_class(track_id, user_id):
@@ -2503,7 +2486,7 @@ def event_edit(event_id):
         flash("Private rental dates and times are managed from the rental calendar.", "error")
         return redirect(url_for("employee.private_rentals", month=event.event_date.strftime("%Y-%m")))
     form = EventForm(obj=event)
-    waiver_titles = _configure_event_waiver_choices(form, event=event)
+    del form.waiver_template_id
     layouts = TrackLayout.query.filter_by(track_id=active_track_id()).order_by(TrackLayout.name.asc()).all()
     form.track_layout_id.choices = [(0, "Default Track Layout")] + [
         (layout.id, layout.name) for layout in layouts
@@ -2520,14 +2503,7 @@ def event_edit(event_id):
         if form.event_start_time.data and form.event_end_time.data:
             if form.event_end_time.data <= form.event_start_time.data:
                 flash("Event end time must be after start time.", "error")
-                return render_template("employee/event_form.html", form=form, title="Edit Event")
-        waiver_template = _resolve_event_waiver(form.waiver_template_id.data, waiver_titles)
-        if not waiver_template:
-            flash("Select the driver waiver required for this event.", "error")
-            return render_template(
-                "employee/event_form.html", form=form, title="Edit Event",
-                track_layouts=layouts, event=event,
-            )
+                return render_template("employee/event_form.html", form=form, title="Edit Event", track_layouts=layouts, event=event)
         lock_rental_track(active_track_id())
         try:
             automatic_days = prepare_public_event_date(active_track_id(), form.event_date.data)
@@ -2587,8 +2563,6 @@ def event_edit(event_id):
         event.vendor_capacity = form.vendor_capacity.data
         event.event_start_time = form.event_start_time.data
         event.event_end_time = form.event_end_time.data
-        event.waiver_template_id = waiver_template.id
-        _assign_event_waiver_to_registrations(event, waiver_template)
         upload = form.thumbnail_image.data
         if upload:
             clean_name = secure_filename(upload.filename)
@@ -2606,6 +2580,29 @@ def event_edit(event_id):
         flash("Event updated.", "success")
         return redirect(url_for("employee.dashboard"))
     return render_template("employee/event_form.html", form=form, title="Edit Event", track_layouts=layouts, event=event)
+
+
+@employee_bp.post("/events/<int:event_id>/waiver")
+@login_required
+def event_waiver_update(event_id):
+    guard = require_office_staff()
+    if guard:
+        return guard
+    event = Event.query.filter_by(id=event_id, track_id=active_track_id()).first_or_404()
+    try:
+        changed = replace_event_waiver(
+            event, request.form.get("waiver_id", type=int),
+            expected_revision=request.form.get("waiver_revision", type=int),
+            confirmed=request.form.get("confirm_waiver_reset") == "1",
+        )
+    except EventWaiverChangeError as exc:
+        db.session.rollback()
+        flash(str(exc), "error")
+    else:
+        db.session.commit()
+        if changed:
+            flash("Waiver replaced. Drivers must sign the new waiver for this event.", "success")
+    return redirect(url_for("employee.event_detail", event_id=event_id, view="general", _anchor="event-waiver"))
 
 
 @employee_bp.route("/events/<int:event_id>/delete", methods=["POST"])
@@ -2686,27 +2683,18 @@ def driver_checkin(event_id, registration_id):
     if guard:
         return guard
     registration = _load_registration_for_track(event_id, registration_id)
-    if registration.checked_in_at:
+    waiver_status, _ = event_waiver_status(registration.event, registration.user_id, lock=True)
+    db.session.refresh(registration, with_for_update=True)
+    if waiver_status not in {"signed", "not_required"}:
+        flash("The driver must complete the required waiver before check-in.", "error")
+    elif registration.checked_in_at:
         flash("Driver is already checked in.", "error")
     else:
-        from .waiver_routes import get_required_waiver_status
-
-        waiver_status, _ = get_required_waiver_status(
-            registration.event.track_id,
-            registration.user_id,
-            registration.event_id,
-        )
-        if waiver_status not in {"signed", "not_required"}:
-            flash("The driver must complete the required waiver before check-in.", "error")
-        else:
-            registration.checked_in_at = datetime.utcnow()
-            if current_user.account_type == "employee":
-                registration.checked_in_by_employee_id = current_user.id
-            db.session.commit()
-            flash(
-                f"{registration.user.first_name} {registration.user.last_name} checked in.",
-                "success",
-            )
+        registration.checked_in_at = datetime.utcnow()
+        if current_user.account_type == "employee":
+            registration.checked_in_by_employee_id = current_user.id
+        db.session.commit()
+        flash(f"{registration.user.first_name} {registration.user.last_name} checked in.", "success")
 
     return_to = (request.form.get("return_to") or "participants").strip()
     if return_to == "event":
@@ -2824,6 +2812,9 @@ def event_detail(event_id):
             category: ticket_availability(event, category)
             for category in ("driver", "spectator", "vendor")
         },
+        current_waiver=required_waiver_template_for_event(event) if view == "general" else None,
+        waiver_options=event_waiver_options(event) if view == "general" and has_office_access() else [],
+        waiver_replacement_warning=WAIVER_REPLACEMENT_WARNING,
         track_layouts=track_layouts,
         total_signups=len(regs),
         signup_trend=signup_trend,
@@ -3950,9 +3941,14 @@ def waiver_template_delete(template_id):
     guard = require_office_staff()
     if guard:
         return guard
-    template = TrackWaiverTemplate.query.filter_by(id=template_id, track_id=active_track_id()).first_or_404()
-    if Event.query.filter_by(track_id=active_track_id(), waiver_template_id=template.id).first():
-        flash("This waiver is assigned to an event and cannot be deleted.", "error")
+    template = TrackWaiverTemplate.query.filter_by(
+        id=template_id, track_id=active_track_id(),
+    ).with_for_update().first_or_404()
+    if (
+        Event.query.filter_by(track_id=active_track_id(), waiver_template_id=template.id).first()
+        or DriverWaiver.query.filter_by(track_id=active_track_id(), waiver_template_id=template.id).first()
+    ):
+        flash("This waiver is assigned to an event or has driver records and cannot be deleted.", "error")
         return redirect(url_for("employee.waiver_template_builder"))
     try:
         linked_elsewhere = TrackWaiverTemplate.query.filter(
@@ -4038,6 +4034,13 @@ def inspect_registration(event_id, registration_id):
     if guard:
         return guard
     registration = _load_registration_for_track(event_id, registration_id)
+    waiver_state, _ = event_waiver_status(
+        registration.event, registration.user_id,
+        lock=request.method == "POST", replacement_only=True,
+    )
+    if waiver_state == "missing":
+        flash("The driver must sign the new event waiver before inspection.", "error")
+        return redirect(url_for("employee.inspection_lookup", event_id=event_id, code=registration.checkin_code))
     rules = InspectionRule.query.filter_by(track_id=active_track_id(), active=True).order_by(InspectionRule.sort_order.asc(), InspectionRule.id.asc()).all()
     if not rules:
         flash("An active inspection checklist is required before inspecting cars.", "error")

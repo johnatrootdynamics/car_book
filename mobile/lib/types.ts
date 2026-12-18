@@ -14,6 +14,7 @@ export type TrackEvent = {
   id: number;
   name: string;
   date: string;
+  waiver_status?: 'signed' | 'missing' | 'not_required';
   start_time?: string | null;
   end_time?: string | null;
   type: string;

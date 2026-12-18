@@ -152,6 +152,10 @@ from .services.rental_invite_service import (
     received_private_rental_invites,
     send_private_rental_invitations,
 )
+from .services.waiver_service import (
+    WAIVER_REPLACEMENT_WARNING, EventWaiverChangeError, event_waiver_options,
+    event_waiver_status, replace_event_waiver, required_waiver_template_for_event,
+)
 from .services.storage_service import build_presigned_read_url, upload_public_image
 from .services.track_logo_service import InvalidTrackLogo, TrackLogoStorageError, store_track_logo
 from .services.social_auth_service import (
@@ -2999,6 +3003,8 @@ def driver_event(event_id):
         if registration
         else None
     )
+    if registration:
+        result["waiver_status"], _ = event_waiver_status(event, user.id)
     if registration and event.event_date >= _local_today() and confirmed_private_rental(event):
         result["registration"]["qr_value"] = ticket_verification_url(registration.checkin_code)
     vendor_items = (
@@ -5290,10 +5296,18 @@ def _staff_general_payload(event):
         .all()
     )
     selected_layout = event.track_layout
+    waiver = required_waiver_template_for_event(event)
     return {
         "event": _event_payload(event, include_availability=True),
         "general": {
             "name": event.event_name,
+            "waiver": {
+                "current_id": waiver.id if waiver else None,
+                "title": waiver.title if waiver else None,
+                "revision": event.waiver_revision,
+                "options": [{"id": item.id, "title": item.title} for item in event_waiver_options(event)],
+                "warning": WAIVER_REPLACEMENT_WARNING,
+            },
             "date": event.event_date.isoformat(),
             "start_time": _time_value(event.event_start_time),
             "end_time": _time_value(event.event_end_time),
@@ -5639,6 +5653,30 @@ def staff_event_general_update(event_id):
     return jsonify(_staff_general_payload(event))
 
 
+@mobile_api_bp.patch("/staff/events/<int:event_id>/operations/waiver")
+@mobile_login_required("employee")
+def staff_event_waiver_update(event_id):
+    guard = _mobile_office_guard()
+    if guard:
+        return guard
+    event = _staff_event_for_mobile(event_id)
+    if not event:
+        return _json_error("That event is not part of your track.", 404, "event_not_found")
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or type(body.get("waiver_id")) is not int:
+        return _json_error("Choose a waiver from your track.", 400, "invalid_waiver")
+    try:
+        replace_event_waiver(
+            event, body["waiver_id"], expected_revision=body.get("waiver_revision"),
+            confirmed=body.get("confirm_waiver_reset") is True,
+        )
+    except EventWaiverChangeError as exc:
+        db.session.rollback()
+        return _json_error(str(exc), exc.status, exc.code)
+    db.session.commit()
+    return jsonify(_staff_general_payload(event))
+
+
 @mobile_api_bp.post("/staff/events/<int:event_id>/participants/<int:registration_id>/check-in")
 @mobile_login_required("employee")
 def staff_event_participant_check_in(event_id, registration_id):
@@ -5650,15 +5688,12 @@ def staff_event_participant_check_in(event_id, registration_id):
     ).first()
     if not registration:
         return _json_error("Driver registration not found.", 404, "registration_not_found")
+    waiver_status, _ = event_waiver_status(event, registration.user_id, lock=True)
+    if waiver_status == "missing":
+        return _json_error("The driver must complete the required waiver before check-in.", 409, "waiver_required")
+    db.session.refresh(registration, with_for_update=True)
     if registration.checked_in_at:
         return _json_error("This driver is already checked in.", 409, "already_checked_in")
-    from .waiver_routes import get_required_waiver_status
-
-    waiver_status, _ = get_required_waiver_status(
-        event.track_id, registration.user_id, event.id
-    )
-    if waiver_status not in {"signed", "not_required"}:
-        return _json_error("The driver must complete the required waiver before check-in.", 409, "waiver_required")
     registration.checked_in_at = datetime.utcnow()
     registration.checked_in_by_employee_id = g.mobile_user.id
     db.session.commit()
@@ -6924,14 +6959,15 @@ def staff_ticket_check_in(raw_code):
     state = _driver_state(registration, order)
     if state == "unpaid":
         return _json_error("Payment has not been confirmed for this driver ticket.", 409, "unpaid_ticket")
-    if state == "used":
+    waiver_state, _ = event_waiver_status(
+        registration.event, registration.user_id, lock=True,
+        replacement_only=registration.event.event_type != "private",
+    )
+    if waiver_state == "missing":
+        return _json_error("The driver must complete the required waiver before check-in.", 409, "waiver_required")
+    db.session.refresh(registration, with_for_update=True)
+    if registration.checked_in_at:
         return _json_error("STOP — this ticket was already used.", 409, "ticket_already_used")
-    if registration.event.event_type == "private":
-        from .waiver_routes import get_required_waiver_status
-
-        waiver_state, _ = get_required_waiver_status(employee.track_id, registration.user_id, registration.event_id)
-        if waiver_state not in {"signed", "not_required"}:
-            return _json_error("The driver must complete the required waiver before check-in.", 409, "waiver_required")
     registration.checked_in_at = now
     registration.checked_in_by_employee_id = employee.id
     db.session.commit()
@@ -6991,6 +7027,11 @@ def staff_inspection_save(registration_id):
         return _json_error("Driver registration not found at your track.", 404, "registration_not_found")
     if not registration.checked_in_at:
         return _json_error("Check the driver in before starting inspection.", 409, "check_in_required")
+    waiver_state, _ = event_waiver_status(
+        registration.event, registration.user_id, lock=True, replacement_only=True,
+    )
+    if waiver_state == "missing":
+        return _json_error("The driver must sign the new event waiver before inspection.", 409, "waiver_required")
     rules = InspectionRule.query.filter_by(track_id=g.mobile_user.track_id, active=True).all()
     if not rules:
         return _json_error("Your track has no active inspection checklist.", 409, "checklist_required")

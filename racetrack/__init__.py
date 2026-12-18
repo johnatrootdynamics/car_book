@@ -440,6 +440,9 @@ def create_app():
                 "ALTER TABLE events ADD COLUMN IF NOT EXISTS waiver_template_id INT NULL"
             )
             conn.exec_driver_sql(
+                "ALTER TABLE events ADD COLUMN IF NOT EXISTS waiver_revision INT NOT NULL DEFAULT 0"
+            )
+            conn.exec_driver_sql(
                 "ALTER TABLE events ADD COLUMN IF NOT EXISTS event_type VARCHAR(20) NOT NULL DEFAULT 'public'"
             )
             conn.exec_driver_sql(

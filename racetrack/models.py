@@ -427,6 +427,7 @@ class Event(db.Model):
     waiver_template_id = db.Column(
         db.Integer, db.ForeignKey("track_waiver_templates.id"), nullable=True
     )
+    waiver_revision = db.Column(db.Integer, nullable=False, default=0, server_default="0")
     event_name = db.Column(db.String(200), nullable=False)
     event_date = db.Column(db.Date, nullable=False)
     event_type = db.Column(db.String(20), nullable=False, default="public")
