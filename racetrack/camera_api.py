@@ -1,6 +1,6 @@
 import hashlib
 import secrets
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 from flask import Blueprint, current_app, jsonify, request
@@ -9,6 +9,7 @@ from werkzeug.security import generate_password_hash
 
 from .models import CameraDevice, TrackRun, TrackRunVideo, db
 from .services.storage_service import build_presigned_upload_url
+from .services.run_service import expire_stale_track_states
 
 
 camera_api_bp = Blueprint("camera_api", __name__, url_prefix="/api/v1/cameras")
@@ -64,13 +65,46 @@ def heartbeat():
     if not device:
         return jsonify(error="invalid camera token"), 401
     data = request.get_json(silent=True) or {}
+    expire_stale_track_states(device.track_id)
     device.last_seen_at = datetime.utcnow()
     device.camera_connected = bool(data.get("camera_connected"))
     device.software_version = str(data.get("software_version") or device.software_version or "")[:60] or None
     device.recording_run_id = data.get("recording_run_id") or None
     active_run = TrackRun.query.filter_by(track_id=device.track_id, status="active").order_by(TrackRun.started_at.desc()).first()
+    completed = []
+    capture_since = data.get("capture_since")
+    if isinstance(capture_since, str):
+        try:
+            since = datetime.fromisoformat(capture_since.replace("Z", "+00:00"))
+            if since.tzinfo is None:
+                raise ValueError("Camera timestamp must include a timezone")
+            since = max(since.astimezone(timezone.utc).replace(tzinfo=None), datetime.utcnow() - timedelta(minutes=5))
+        except ValueError:
+            return jsonify(error="invalid capture timestamp"), 400
+        completed = (
+            TrackRun.query.filter(
+                TrackRun.track_id == device.track_id,
+                TrackRun.status == "completed",
+                TrackRun.ended_at >= since,
+                TrackRun.ended_at > TrackRun.started_at,
+            )
+            .order_by(TrackRun.ended_at.desc(), TrackRun.id.desc())
+            .limit(60)
+            .all()
+        )
     db.session.commit()
-    return jsonify(ok=True, command={"action": "record", "run_id": active_run.id} if active_run else {"action": "standby"})
+    return jsonify(
+        ok=True,
+        command={
+            "action": "record",
+            "run_id": active_run.id,
+            "started_at": active_run.started_at.isoformat() + "Z",
+        } if active_run else {"action": "standby"},
+        completed_runs=[
+            {"id": run.id, "started_at": run.started_at.isoformat() + "Z", "ended_at": run.ended_at.isoformat() + "Z"}
+            for run in completed
+        ],
+    )
 
 
 @camera_api_bp.post("/runs/<int:run_id>/upload-request")
@@ -105,6 +139,28 @@ def recording_complete(run_id):
     if not device or not run:
         return jsonify(error="run not available to this camera"), 403
     db.session.commit()
+    return jsonify(ok=True)
+
+
+@camera_api_bp.post("/runs/<int:run_id>/upload-failed")
+def upload_failed(run_id):
+    device = _device()
+    if not device:
+        return jsonify(error="invalid camera token"), 401
+    run = TrackRun.query.filter_by(id=run_id, track_id=device.track_id, status="completed").first()
+    if not run:
+        return jsonify(error="run not available to this camera"), 403
+    data = request.get_json(silent=True) or {}
+    source_key = str(data.get("source_key") or "camera-1")[:80]
+    video = TrackRunVideo.query.filter_by(run_id=run.id, camera_id=device.id, source_key=source_key).first()
+    if not video:
+        video = TrackRunVideo(run_id=run.id, camera_id=device.id, source_key=source_key)
+        db.session.add(video)
+    if video.status != "ready":
+        video.source_name = str(data.get("source_name") or "Camera 1")[:120]
+        video.status = "upload_failed"
+        video.error = str(data.get("error") or "Camera upload failed")[:500]
+        db.session.commit()
     return jsonify(ok=True)
 
 
