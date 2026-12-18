@@ -1,3 +1,4 @@
+import { EventWaiverAction } from '@/components/EventWaiverAction';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
@@ -29,10 +30,9 @@ type EventTool = {
 
 export default function EventDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { account, api, openPortal } = useAuth();
+  const { account, api } = useAuth();
   const [event, setEvent] = useState<Detail | null>(null);
   const [failed, setFailed] = useState(false);
-  const [waiverError, setWaiverError] = useState('');
   const [showQr, setShowQr] = useState(false);
 
   useFocusEffect(useCallback(() => {
@@ -93,18 +93,7 @@ export default function EventDetailScreen() {
         </View>
       </View> : null}
       {event.registration ? <View style={styles.booked}><Text style={styles.bookedTitle}>You’re registered</Text><Text style={styles.bookedText}>{event.registration.car.label}{event.registration.checked_in_at ? ' · Checked in' : ''}</Text></View> : null}
-      {account?.type === 'user' && event.waiver_status === 'missing' ? <>
-        <View style={styles.waiverRow}>
-          <Text style={ui.body}>Driver waiver required</Text>
-          <Pressable accessibilityRole="button" hitSlop={8} onPress={() => {
-            setWaiverError('');
-            void openPortal(`/user/events/${event.id}/my-event`).catch(() => setWaiverError('Unable to open the event waiver.'));
-          }}>
-            <Text style={styles.waiverAction}>Sign waiver</Text>
-          </Pressable>
-        </View>
-        {waiverError ? <Text accessibilityRole="alert" style={styles.waiverError}>{waiverError}</Text> : null}
-      </> : null}
+      {account?.type === 'user' ? <EventWaiverAction event={event} /> : null}
     </Card>
 
     {account?.type === 'employee' ? <>
@@ -145,9 +134,6 @@ const styles = StyleSheet.create({
   qr: { alignSelf: 'center', backgroundColor: 'white', padding: 16, borderRadius: 10 },
   line: { flexDirection: 'row', justifyContent: 'space-between', paddingTop: 12, marginTop: 12, borderTopWidth: 1, borderTopColor: palette.line },
   value: { color: palette.ink, fontWeight: '900' },
-  waiverRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 12, marginTop: 12 },
-  waiverAction: { color: palette.accent, fontWeight: '800' },
-  waiverError: { color: palette.red, marginTop: 6 },
   ticketSummary: { marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: palette.line },
   ticketSummaryHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12, marginBottom: 14 },
   ticketSummaryTitle: { color: palette.ink, fontSize: 15, fontWeight: '900' },

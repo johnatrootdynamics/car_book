@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from flask_login import current_user
+from requests import HTTPError, Response
 
 from racetrack import csrf
 from racetrack.employee_routes import employee_bp
@@ -233,3 +234,47 @@ class EventWaiverReplacementTest(unittest.TestCase):
             replacement.status = "signed"
             db.session.commit()
             self.assertEqual(_driver_eligibility(reg.event, tag), (True, None))
+
+    @patch("racetrack.waiver_routes.get_document_status")
+    @patch("racetrack.waiver_routes.get_embedded_signing_link")
+    @patch("racetrack.waiver_routes.send_waiver_from_template", return_value={"documentId": "mobile-document"})
+    def test_native_signing_reuses_owned_document_and_verifies_provider_completion(self, send, embed, status):
+        self.assertEqual(self.replace(self.new_template).status_code, 200)
+        start = f"{self.api}/driver/events/{self.event_id}/waiver/signing"
+        headers = self.headers["driver"]
+        missing = self.client.post(f"{self.api}/driver/events/{self.other_event_id}/waiver/signing", headers=headers)
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(self.client.post(start, headers=self.headers["staff"]).status_code, 403)
+        send.assert_not_called()
+
+        provider_response = Response()
+        provider_response.status_code = 404
+        link = {"signLink": "https://app.boldsign.com/document/sign/?test-document"}
+        embed.side_effect = [HTTPError(response=provider_response), link, link]
+        started = self.client.post(start, headers=headers)
+        self.assertEqual((started.status_code, started.json["status"]), (202, "preparing"))
+        pending = self.client.post(start, headers=headers)
+        self.assertEqual((pending.status_code, pending.json["status"]), (202, "preparing"))
+        ready = self.client.post(start, headers=headers)
+        self.assertEqual(ready.status_code, 200, ready.json)
+        self.assertIn("no-store", ready.headers["Cache-Control"])
+        self.assertEqual(ready.json["signing_url"], link["signLink"])
+        self.assertEqual(ready.json["return_url"], embed.call_args.kwargs["redirect_url"])
+        repeated = self.client.post(start, headers=headers)
+        self.assertEqual(repeated.json["waiver_id"], ready.json["waiver_id"])
+        send.assert_called_once()
+        send_args = send.call_args.args
+        self.assertEqual(send_args[0], "replacement")
+        self.assertEqual(send_args[2], embed.call_args.args[1])
+
+        confirm = f"{self.api}/driver/events/{self.event_id}/waiver/{ready.json['waiver_id']}/confirm"
+        status.side_effect = [({"status": "Sent"}, "Sent"), ({"status": "Completed"}, "Completed")]
+        self.assertEqual(self.client.post(confirm, headers=headers, json={"status": "signed"}).json["status"], "sent")
+        self.assertEqual(self.client.post(confirm, headers=headers).json["status"], "signed")
+        updated = self.client.get(f"{self.api}/driver/events/{self.event_id}", headers=headers)
+        self.assertEqual(updated.json["event"]["waiver_status"], "signed")
+        self.assertEqual(self.client.post(start, headers=headers).json["status"], "signed")
+
+        self.assertEqual(self.replace(self.old_template, revision=1).status_code, 200)
+        self.assertEqual(self.client.post(confirm, headers=headers).status_code, 409)
+        self.assertEqual(status.call_count, 2)

@@ -216,39 +216,9 @@ def send_driver_waiver(waiver_template_id):
         return redirect(url_for("waiver.driver_waivers"))
     if waiver.boldsign_document_id and waiver.status in {"sent", "viewed"}:
         return redirect(url_for("waiver.driver_sign_waiver", driver_waiver_id=waiver.id))
-    db.session.flush()
-
-    redirect_url = _app_url("waiver.driver_waiver_return", driver_waiver_id=waiver.id)
-    signer_name = f"{current_user.first_name} {current_user.last_name}".strip()
-    if not signer_name:
-        signer_name = (getattr(current_user, "username", "") or current_user.email).strip()
-    metadata = {
-        "driverWaiverId": str(waiver.id),
-        "trackId": str(template.track_id),
-        "driverId": str(current_user.id),
-        "localTemplateId": str(template.id),
-    }
-
-    template_id_to_send = (template.boldsign_template_id or "").strip() or FORCED_BOLDSIGN_TEMPLATE_ID
-    if not template_id_to_send:
-        current_app.logger.error("No BoldSign template ID available for waiver send")
-        return redirect(url_for("waiver.driver_waivers"))
 
     try:
-        send_result = send_waiver_from_template(
-            template_id_to_send,
-            signer_name,
-            current_user.email,
-            redirect_url,
-            metadata,
-            signer_role=BOLDSIGN_SIGNER_ROLE,
-        )
-        waiver.boldsign_document_id = send_result.get("documentId") or send_result.get("id")
-        waiver.boldsign_signer_email = current_user.email
-        waiver.signing_url = None
-        waiver.status = "sent"
-        waiver.sent_at = datetime.utcnow()
-
+        send_waiver_document(waiver, template, current_user)
         db.session.commit()
     except Exception as exc:
         waiver.status = "failed"
@@ -257,6 +227,37 @@ def send_driver_waiver(waiver_template_id):
         return redirect(url_for("waiver.driver_waivers"))
 
     return redirect(url_for("waiver.driver_sign_waiver", driver_waiver_id=waiver.id))
+
+
+def send_waiver_document(waiver, template, driver):
+    db.session.flush()
+    redirect_url = _app_url("waiver.driver_waiver_return", driver_waiver_id=waiver.id)
+    signer_name = f"{driver.first_name} {driver.last_name}".strip()
+    if not signer_name:
+        signer_name = (driver.username or driver.email).strip()
+    metadata = {
+        "driverWaiverId": str(waiver.id),
+        "trackId": str(template.track_id),
+        "driverId": str(driver.id),
+        "localTemplateId": str(template.id),
+    }
+
+    template_id_to_send = (template.boldsign_template_id or "").strip() or FORCED_BOLDSIGN_TEMPLATE_ID
+    if not template_id_to_send:
+        raise ValueError("Missing BoldSign template ID")
+
+    send_result = send_waiver_from_template(
+        template_id_to_send, signer_name, driver.email, redirect_url, metadata,
+        signer_role=BOLDSIGN_SIGNER_ROLE,
+    )
+    document_id = send_result.get("documentId") or send_result.get("id")
+    if not document_id:
+        raise ValueError("BoldSign did not return a document ID")
+    waiver.boldsign_document_id = document_id
+    waiver.boldsign_signer_email = driver.email
+    waiver.signing_url = None
+    waiver.status = "sent"
+    waiver.sent_at = datetime.utcnow()
 
 
 def _replaced_waiver_redirect():

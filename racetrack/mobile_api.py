@@ -153,8 +153,8 @@ from .services.rental_invite_service import (
     send_private_rental_invitations,
 )
 from .services.waiver_service import (
-    WAIVER_REPLACEMENT_WARNING, EventWaiverChangeError, event_waiver_options,
-    event_waiver_status, replace_event_waiver, required_waiver_template_for_event,
+    WAIVER_REPLACEMENT_WARNING, EventWaiverChangeError, assign_event_waiver,
+    event_waiver_options, event_waiver_status, replace_event_waiver, required_waiver_template_for_event,
 )
 from .services.storage_service import build_presigned_read_url, upload_public_image
 from .services.track_logo_service import InvalidTrackLogo, TrackLogoStorageError, store_track_logo
@@ -3030,6 +3030,83 @@ def driver_event(event_id):
         for item in vendor_items
     ]
     return jsonify({"event": result})
+
+
+def _registered_waiver_event(event_id, driver_id):
+    registration = EventRegistration.query.filter_by(event_id=event_id, user_id=driver_id).first()
+    return db.session.get(Event, event_id) if registration else None
+
+
+@mobile_api_bp.post("/driver/events/<int:event_id>/waiver/signing")
+@mobile_login_required("user")
+def driver_event_waiver_signing(event_id):
+    from .waiver_routes import get_embedded_signing_link, send_waiver_document
+
+    driver = g.mobile_user
+    event = _registered_waiver_event(event_id, driver.id)
+    if not event:
+        return _json_error("A driver registration is required for this event.", 404, "registration_not_found")
+    state, _ = event_waiver_status(event, driver.id, lock=True)
+    if state != "missing":
+        return jsonify({"status": state})
+    template = required_waiver_template_for_event(event)
+    if not template:
+        return _json_error("This event's waiver is unavailable. Contact the track.", 409, "waiver_unavailable")
+    waiver = assign_event_waiver(event, driver.id, template)
+    if not waiver.boldsign_document_id or waiver.status not in {"sent", "viewed"}:
+        try:
+            send_waiver_document(waiver, template, driver)
+        except (requests.RequestException, ValueError):
+            db.session.rollback()
+            current_app.logger.warning("Could not prepare driver waiver for event %s", event_id)
+            return _json_error("Could not prepare the waiver. Please try again.", 502, "waiver_send_failed")
+        db.session.commit()
+        return jsonify({"status": "preparing"}), 202
+    waiver_id, document_id = waiver.id, waiver.boldsign_document_id
+    signer_email = waiver.boldsign_signer_email or driver.email
+    return_url = _mobile_callback_url("waiver.driver_waiver_return", driver_waiver_id=waiver_id)
+    db.session.commit()
+
+    try:
+        result = get_embedded_signing_link(document_id, signer_email, redirect_url=return_url)
+        signing_url = result.get("signLink") or result.get("url") or ""
+        parsed = urlsplit(signing_url)
+        provider_host = parsed.hostname or ""
+        if parsed.scheme != "https" or not provider_host.endswith(".boldsign.com") or parsed.username or parsed.password or parsed.port not in (None, 443):
+            raise ValueError("Invalid BoldSign signing URL")
+    except requests.HTTPError as error:
+        if error.response is not None and error.response.status_code in {400, 404, 409, 422}:
+            return jsonify({"status": "preparing"}), 202
+        return _json_error("Could not open the waiver. Please try again.", 502, "waiver_link_failed")
+    except (requests.RequestException, ValueError):
+        return _json_error("Could not open the waiver. Please try again.", 502, "waiver_link_failed")
+
+    state, active_waiver = event_waiver_status(event, driver.id, lock=True)
+    if state != "missing":
+        return jsonify({"status": state})
+    if not active_waiver or active_waiver.id != waiver_id or active_waiver.boldsign_document_id != document_id:
+        return _json_error("This waiver changed. Reopen the event to sign the current waiver.", 409, "waiver_changed")
+    return jsonify({"status": "ready", "waiver_id": waiver_id, "signing_url": signing_url, "return_url": return_url}), 200, {"Cache-Control": "no-store"}
+
+
+@mobile_api_bp.post("/driver/events/<int:event_id>/waiver/<int:waiver_id>/confirm")
+@mobile_login_required("user")
+def driver_event_waiver_confirm(event_id, waiver_id):
+    from .waiver_routes import _sync_waiver_from_provider
+
+    driver_id = g.mobile_user.id
+    event = _registered_waiver_event(event_id, driver_id)
+    if not event:
+        return _json_error("A driver registration is required for this event.", 404, "registration_not_found")
+    _, waiver = event_waiver_status(event, driver_id)
+    if not waiver or waiver.id != waiver_id:
+        return _json_error("This waiver changed or is no longer available. Reopen the event to continue.", 409, "waiver_changed")
+    if _sync_waiver_from_provider(waiver):
+        db.session.commit()
+    state, current = event_waiver_status(event, driver_id, lock=True)
+    if not current or current.id != waiver_id:
+        return _json_error("This waiver changed. Reopen the event to sign the current waiver.", 409, "waiver_changed")
+    return jsonify({"status": state if state != "missing" else waiver.status})
 
 
 @mobile_api_bp.get("/driver/events/<int:event_id>/checkout")
