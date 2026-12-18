@@ -81,7 +81,10 @@ def normalize_ticket_code(raw_value):
     if not value:
         return ""
     if value.lower().startswith(("http://", "https://")):
-        parsed = urlparse(value)
+        try:
+            parsed = urlparse(value)
+        except ValueError:
+            return ""
         value = (parse_qs(parsed.query).get("code") or [""])[0]
     return value.strip().upper()
 

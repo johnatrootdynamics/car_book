@@ -10,7 +10,10 @@
       <h2>{{ event.event_name }}</h2>
       <p class="muted-line"><i class="bi bi-calendar3" aria-hidden="true"></i> {{ event.event_date }} <span>·</span> {{ event.track.name }}</p>
     </div>
-    <a class="btn btn-secondary btn-sm" href="{{ url_for('employee.events_index') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> All events</a>
+    <div class="inline">
+      {% if event.event_date == gate_today %}<a class="btn btn-sm" href="{{ url_for('employee.ticket_verification', event_id=event.id) }}"><i class="bi bi-qr-code-scan" aria-hidden="true"></i> Check in tickets</a>{% elif event.event_date < gate_today %}<a class="btn btn-secondary btn-sm" href="{{ url_for('employee.ticket_verification', event_id=event.id, history=1) }}">Ticket history</a>{% endif %}
+      <a class="btn btn-secondary btn-sm" href="{{ url_for('employee.events_index') }}"><i class="bi bi-arrow-left" aria-hidden="true"></i> All events</a>
+    </div>
   </header>
   <nav class="event-tabs" aria-label="Event tools">
     <a class="{% if view == 'general' %}active{% endif %}" href="{{ url_for('employee.event_detail', event_id=event.id, view='general') }}"><i class="bi bi-sliders2"></i><span>General</span></a>

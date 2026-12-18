@@ -123,7 +123,7 @@ from .services.run_service import expire_stale_track_states
 from .services.rental_calendar_service import (
     RentalScheduleApprovalRequired, create_private_opening, customer_rental_slots, lock_rental_track,
     office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date, reopen_rental_dates,
-    rental_day_is_unavailable, rental_policy_payload, reschedule_private_day, save_rental_override, save_rental_policy,
+    rental_day_is_unavailable, rental_policy_payload, rental_today, reschedule_private_day, save_rental_override, save_rental_policy,
     save_rental_schedule,
 )
 from .services.rental_operations_service import (
@@ -151,6 +151,10 @@ from .services.rental_invite_service import (
     private_rental_guest_list,
     received_private_rental_invites,
     send_private_rental_invitations,
+)
+from .services.gate_service import (
+    GateError, driver_gate_order, driver_gate_state, driver_gate_ticket, gate_event, gate_events,
+    gate_history_date, gate_ticket_lookup, spectator_gate_state, spectator_gate_ticket,
 )
 from .services.waiver_service import (
     WAIVER_REPLACEMENT_WARNING, EventWaiverChangeError, assign_event_waiver,
@@ -6848,26 +6852,6 @@ def staff_settings_staff_role(employee_id):
     return jsonify({"settings": _staff_settings_payload(g.mobile_user)})
 
 
-def _spectator_state(item):
-    paid = payment_is_confirmed(
-        item.order.payment_status,
-        item.order.payment_method,
-        item.order.total_cents,
-        item.order.provider_transaction_id,
-    )
-    return "unpaid" if not paid else ("used" if item.checked_in_at else "valid")
-
-
-def _driver_state(registration, order):
-    paid = confirmed_private_rental(registration.event) or (order and payment_is_confirmed(
-        order.payment_status,
-        order.payment_method,
-        order.amount_cents,
-        order.provider_transaction_id,
-    ))
-    return "unpaid" if not paid else ("used" if registration.checked_in_at else "valid")
-
-
 def _inspection_state(registration):
     inspection = Inspection.query.filter_by(event_registration_id=registration.id).first()
     if not inspection:
@@ -6875,120 +6859,65 @@ def _inspection_state(registration):
     return "passed" if inspection.passed else "needs_attention"
 
 
-def _driver_ticket_payload(registration):
-    order = (
-        DriverTicketOrder.query.filter_by(
-            event_id=registration.event_id, user_id=registration.user_id
-        )
-        .order_by(DriverTicketOrder.created_at.desc())
-        .first()
-    )
-    return {
-        "code": registration.checkin_code,
-        "kind": "driver",
-        "ticket_type": "Driver admission",
-        "name": f"{registration.user.first_name} {registration.user.last_name}".strip(),
-        "state": _driver_state(registration, order),
-        "event": _event_payload(registration.event),
-        "car": _car_payload(registration.car),
-        "registration_id": registration.id,
-        "inspection_state": _inspection_state(registration),
-        "checked_in_at": _iso(registration.checked_in_at),
+def _mobile_gate_ticket(ticket):
+    payload = {
+        "code": ticket.code,
+        "kind": ticket.kind,
+        "ticket_type": ticket.ticket_type,
+        "name": ticket.name,
+        "state": ticket.state,
+        "event": _event_payload(ticket.event),
+        "checked_in_at": _iso(ticket.record.checked_in_at),
     }
+    if ticket.kind == "driver":
+        payload.update(car=_car_payload(ticket.record.car), registration_id=ticket.record.id,
+                       inspection_state=_inspection_state(ticket.record))
+    return payload
 
 
-def _ticket_match(code, track_id, event_id=None):
-    item_query = SpectatorOrderItem.query.join(Event).filter(
-        SpectatorOrderItem.qr_code == code, Event.track_id == track_id
-    )
-    if event_id:
-        item_query = item_query.filter(Event.id == event_id)
-    item = item_query.first()
-    if item:
-        order = item.order
-        name = (
-            (order.vendor.business_name if order.vendor else None)
-            or (f"{order.buyer.first_name} {order.buyer.last_name}".strip() if order.buyer else None)
-            or order.guest_full_name
-            or "Guest"
-        )
-        return {
-            "code": code,
-            "kind": item.ticket_category,
-            "ticket_type": item.ticket_type_name,
-            "name": name,
-            "state": _spectator_state(item),
-            "event": _event_payload(item.event),
-            "checked_in_at": _iso(item.checked_in_at),
-        }
-    registration_query = EventRegistration.query.join(Event).filter(
-        EventRegistration.checkin_code == code, Event.track_id == track_id
-    )
-    if event_id:
-        registration_query = registration_query.filter(Event.id == event_id)
-    registration = registration_query.first()
-    if not registration:
-        return None
-    return _driver_ticket_payload(registration)
+@mobile_api_bp.get("/staff/tickets/events")
+@mobile_login_required("employee")
+def staff_gate_events():
+    today = rental_today()
+    track_id = g.mobile_user.track_id
+    events = gate_events(track_id, today).all()
+    requested = request.args.get("event_id", type=int)
+    requested_event = Event.query.filter_by(track_id=track_id, id=requested).first() if requested else None
+    return jsonify({
+        "today": today.isoformat(),
+        "events": [_event_payload(event) for event in events],
+        "requested_event": _event_payload(requested_event) if requested_event else None,
+    })
+
+
+def _staff_gate_lookup(*, history):
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return _json_error("Enter a name, email, or ticket code.")
+    lookup = body.get("query")
+    if not isinstance(lookup, str) or not lookup.strip():
+        return _json_error("Enter a name, email, or ticket code.")
+    today = rental_today()
+    track_id = g.mobile_user.track_id
+    try:
+        event = gate_event(track_id, body.get("event_id"), today, history=history)
+        day = gate_history_date(body.get("date"), today) if history else None
+        tickets, _ = gate_ticket_lookup(track_id, lookup.strip()[:160], event=event, before=today if history else None, day=day)
+    except GateError as exc:
+        return _json_error(str(exc), exc.status, exc.code)
+    return jsonify({"results": [_mobile_gate_ticket(ticket) for ticket in tickets]})
 
 
 @mobile_api_bp.post("/staff/tickets/lookup")
 @mobile_login_required("employee")
 def staff_ticket_lookup():
-    body = request.get_json(silent=True) or {}
-    raw_lookup = (body.get("query") or "").strip()
-    if not raw_lookup:
-        return _json_error("Scan a QR code or enter a name, email, or ticket code.")
-    event_id = body.get("event_id")
-    if event_id is not None:
-        try:
-            event_id = int(event_id)
-        except (TypeError, ValueError):
-            return _json_error("Select a valid event.", 400, "invalid_event")
-        event = Event.query.filter_by(id=event_id, track_id=g.mobile_user.track_id).first()
-        if not event:
-            return _json_error("That event is not part of your track.", 404, "event_not_found")
-    code = normalize_ticket_code(raw_lookup)
-    direct = _ticket_match(code, g.mobile_user.track_id, event_id)
-    if not direct:
-        registration = (
-            EventRegistration.query.join(User, User.id == EventRegistration.user_id)
-            .join(Car, Car.id == EventRegistration.car_id)
-            .join(Event, Event.id == EventRegistration.event_id)
-            .filter(
-                Event.track_id == g.mobile_user.track_id,
-                Event.event_date >= _local_today(),
-                *([Event.id == event_id] if event_id else []),
-                or_(User.static_qr_code == code, Car.static_qr_code == code),
-            )
-            .order_by(Event.event_date.asc())
-            .first()
-        )
-        if registration:
-            direct = _driver_ticket_payload(registration)
-    if direct:
-        return jsonify({"results": [direct]})
-    like = f"%{raw_lookup}%"
-    registrations = (
-        EventRegistration.query.join(User, User.id == EventRegistration.user_id)
-        .join(Event, Event.id == EventRegistration.event_id)
-        .filter(
-            Event.track_id == g.mobile_user.track_id,
-            Event.event_date >= _local_today(),
-            *([Event.id == event_id] if event_id else []),
-            or_(
-                User.first_name.ilike(like),
-                User.last_name.ilike(like),
-                User.email.ilike(like),
-                User.username.ilike(like),
-            ),
-        )
-        .order_by(Event.event_date.desc())
-        .limit(20)
-        .all()
-    )
-    results = [_driver_ticket_payload(registration) for registration in registrations]
-    return jsonify({"results": results})
+    return _staff_gate_lookup(history=False)
+
+
+@mobile_api_bp.post("/staff/tickets/history")
+@mobile_login_required("employee")
+def staff_ticket_history():
+    return _staff_gate_lookup(history=True)
 
 
 @mobile_api_bp.post("/staff/tickets/<path:raw_code>/check-in")
@@ -6996,24 +6925,19 @@ def staff_ticket_lookup():
 def staff_ticket_check_in(raw_code):
     code = normalize_ticket_code(raw_code)
     employee = g.mobile_user
-    body = request.get_json(silent=True) or {}
-    event_id = body.get("event_id")
-    if event_id is not None:
-        try:
-            event_id = int(event_id)
-        except (TypeError, ValueError):
-            return _json_error("Select a valid event.", 400, "invalid_event")
-        if not Event.query.filter_by(id=event_id, track_id=employee.track_id).first():
-            return _json_error("That event is not part of your track.", 404, "event_not_found")
-    item_query = SpectatorOrderItem.query.join(Event).filter(
-        SpectatorOrderItem.qr_code == code, Event.track_id == employee.track_id
-    )
-    if event_id:
-        item_query = item_query.filter(Event.id == event_id)
-    item = item_query.first()
+    body = request.get_json(silent=True)
+    try:
+        event = gate_event(employee.track_id, body.get("event_id") if isinstance(body, dict) else None, rental_today())
+    except GateError as exc:
+        return _json_error(str(exc), exc.status, exc.code)
+    db.session.refresh(event, with_for_update=True)
+    if event.event_date != rental_today():
+        return _json_error("Check-in is only available for today's events.", 409, "event_not_today")
     now = datetime.utcnow()
+
+    item = SpectatorOrderItem.query.filter_by(event_id=event.id, qr_code=code).with_for_update().first()
     if item:
-        state = _spectator_state(item)
+        state = spectator_gate_state(item)
         if state == "unpaid":
             return _json_error("Payment has not been confirmed for this ticket.", 409, "unpaid_ticket")
         if state == "used":
@@ -7021,28 +6945,16 @@ def staff_ticket_check_in(raw_code):
         item.checked_in_at = now
         item.checked_in_by_employee_id = employee.id
         db.session.commit()
-        return jsonify({"ticket": _ticket_match(code, employee.track_id, event_id)})
-    registration_query = EventRegistration.query.join(Event).filter(
-        EventRegistration.checkin_code == code, Event.track_id == employee.track_id
-    )
-    if event_id:
-        registration_query = registration_query.filter(Event.id == event_id)
-    registration = registration_query.first()
+        return jsonify({"ticket": _mobile_gate_ticket(spectator_gate_ticket(item))})
+
+    registration = EventRegistration.query.filter_by(event_id=event.id, checkin_code=code).first()
     if not registration:
-        return _json_error("No ticket at this track matches that code.", 404, "ticket_not_found")
-    order = (
-        DriverTicketOrder.query.filter_by(
-            event_id=registration.event_id, user_id=registration.user_id
-        )
-        .order_by(DriverTicketOrder.created_at.desc())
-        .first()
-    )
-    state = _driver_state(registration, order)
-    if state == "unpaid":
+        return _json_error("No ticket for this event matches that code.", 404, "ticket_not_found")
+    order = driver_gate_order(registration)
+    if driver_gate_state(registration, order) == "unpaid":
         return _json_error("Payment has not been confirmed for this driver ticket.", 409, "unpaid_ticket")
     waiver_state, _ = event_waiver_status(
-        registration.event, registration.user_id, lock=True,
-        replacement_only=registration.event.event_type != "private",
+        event, registration.user_id, lock=True, replacement_only=event.event_type != "private",
     )
     if waiver_state == "missing":
         return _json_error("The driver must complete the required waiver before check-in.", 409, "waiver_required")
@@ -7052,7 +6964,7 @@ def staff_ticket_check_in(raw_code):
     registration.checked_in_at = now
     registration.checked_in_by_employee_id = employee.id
     db.session.commit()
-    return jsonify({"ticket": _ticket_match(code, employee.track_id, event_id)})
+    return jsonify({"ticket": _mobile_gate_ticket(driver_gate_ticket(registration))})
 
 
 def _staff_registration(registration_id):

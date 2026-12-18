@@ -316,8 +316,12 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertEqual([ticket["ticket_type"] for ticket in tickets if ticket["code"] == code], ["Private day entry"])
 
         checkin = f"/api/v1/mobile/staff/tickets/{code}/check-in"
-        response = self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id})
-        self.assertEqual(response.json["error"], "waiver_required")
+        self.assertEqual(self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id}).json["error"], "event_not_today")
+        with self.app.app_context():
+            event_day = db.session.get(Event, event_id).event_date
+        with patch("racetrack.mobile_api.rental_today", return_value=event_day):
+            response = self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id})
+            self.assertEqual(response.json["error"], "waiver_required")
         with self.app.app_context():
             waiver = DriverWaiver.query.filter_by(event_id=event_id, driver_id=invited_id).one()
             waiver.status = "signed"
@@ -325,10 +329,11 @@ class MobilePrivateRentalsTest(unittest.TestCase):
             self.assertEqual(DriverTicketOrder.query.filter_by(event_id=event_id).count(), 0)
             self.assertEqual(SocialPost.query.filter_by(event_id=event_id).count(), 0)
             self.assertEqual({r.user_id for r in EventRegistration.query.filter_by(event_id=event_id)}, {host_id, invited_id})
-        admitted = self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id})
-        self.assertEqual(admitted.status_code, 200, admitted.json)
-        self.assertEqual(admitted.json["ticket"]["state"], "used")
-        self.assertEqual(self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id}).json["error"], "ticket_already_used")
+        with patch("racetrack.mobile_api.rental_today", return_value=event_day):
+            admitted = self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id})
+            self.assertEqual(admitted.status_code, 200, admitted.json)
+            self.assertEqual(admitted.json["ticket"]["state"], "used")
+            self.assertEqual(self.client.post(checkin, headers=self.staff_headers, json={"event_id": event_id}).json["error"], "ticket_already_used")
         send_email.assert_called_once()
 
     @patch("racetrack.user_routes._safe_send_email")

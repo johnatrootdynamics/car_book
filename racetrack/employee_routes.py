@@ -75,6 +75,10 @@ from .services.capacity_service import driver_order_fits_capacity, ticket_availa
 from .services.event_removal_service import (
     clear_reviewed_calendar, remove_reviewed_events, review_event_removal, review_rental_removal,
 )
+from .services.gate_service import (
+    GateError, driver_gate_order, driver_gate_state, gate_event, gate_events, gate_history_date,
+    gate_ticket_lookup, spectator_gate_state,
+)
 from .services.order_service import filter_order_rows, format_money, load_order_rows, summarize_orders
 from .services.payment_service import effective_payment_status, payment_is_confirmed, payment_webhook_url
 from .services.rental_calendar_service import (
@@ -1464,188 +1468,54 @@ def ticket_verification():
     guard = require_employee()
     if guard:
         return guard
-    scanner_active = (
-        request.form.get("scanner_active") == "1"
-        if request.method == "POST"
-        else request.args.get("scanner") == "1"
-    )
-    raw_lookup = request.form.get("code") if request.method == "POST" else request.args.get("code")
-    lookup = (raw_lookup or "").strip()
-    code = normalize_ticket_code(lookup)
-    item = None
-    driver_registration = None
-    driver_order = None
-    lookup_results = []
-    verification_state = None
+    fields = request.form if request.method == "POST" else request.args
+    today = rental_today()
+    track_id = active_track_id()
+    history = fields.get("history") == "1"
+    requested_event = fields.get("event_id")
+    lookup = (fields.get("code") or "").strip()[:160]
+    selected_event = day = ticket = None
+    state = error = None
+    results = []
 
-    def spectator_ticket_state(ticket_item):
-        if not payment_is_confirmed(
-            ticket_item.order.payment_status,
-            ticket_item.order.payment_method,
-            ticket_item.order.total_cents,
-            ticket_item.order.provider_transaction_id,
-        ):
-            return "unpaid"
-        return "used" if ticket_item.checked_in_at else "valid"
-
-    def driver_ticket_state(registration, order):
-        if confirmed_private_rental(registration.event):
-            return "used" if registration.checked_in_at else "valid"
-        if not order or not payment_is_confirmed(
-            order.payment_status,
-            order.payment_method,
-            order.amount_cents,
-            order.provider_transaction_id,
-        ):
-            return "unpaid"
-        return "used" if registration.checked_in_at else "valid"
-
-    if code:
-        item = (
-            SpectatorOrderItem.query.join(Event, Event.id == SpectatorOrderItem.event_id)
-            .filter(
-                SpectatorOrderItem.qr_code == code,
-                Event.track_id == active_track_id(),
+    try:
+        if history:
+            day = gate_history_date(fields.get("date"), today)
+        if requested_event:
+            selected_event = gate_event(track_id, requested_event, today, history=history)
+        if lookup and (selected_event or history):
+            results, exact = gate_ticket_lookup(
+                track_id, lookup, event=selected_event, before=today if history else None, day=day,
             )
-            .first()
-        )
-        if not item:
-            driver_registration = (
-                EventRegistration.query.join(
-                    Event,
-                    Event.id == EventRegistration.event_id,
-                )
-                .filter(
-                    EventRegistration.checkin_code == code,
-                    Event.track_id == active_track_id(),
-                )
-                .first()
-            )
-            if driver_registration:
-                driver_order = (
-                    DriverTicketOrder.query.filter_by(
-                        event_id=driver_registration.event_id,
-                        user_id=driver_registration.user_id,
-                    )
-                    .order_by(DriverTicketOrder.created_at.desc())
-                    .first()
-                )
-        if item:
-            verification_state = spectator_ticket_state(item)
-        elif driver_registration:
-            verification_state = driver_ticket_state(driver_registration, driver_order)
-        else:
-            is_ticket_code = lookup.lower().startswith(("http://", "https://")) or code.startswith(
-                ("TKT-", "DRT-")
-            )
-            if is_ticket_code:
-                verification_state = "invalid"
+            if exact and not history:
+                ticket = results[0]
+                state = ticket.state
             else:
-                terms = [term for term in lookup.split() if term][:5]
-                driver_query = (
-                    EventRegistration.query.join(User, User.id == EventRegistration.user_id)
-                    .join(Event, Event.id == EventRegistration.event_id)
-                    .filter(Event.track_id == active_track_id())
-                )
-                spectator_query = (
-                    SpectatorOrderItem.query.join(
-                        SpectatorOrder,
-                        SpectatorOrder.id == SpectatorOrderItem.order_id,
-                    )
-                    .join(Event, Event.id == SpectatorOrderItem.event_id)
-                    .outerjoin(User, User.id == SpectatorOrder.user_id)
-                    .outerjoin(VendorAccount, VendorAccount.id == SpectatorOrder.vendor_id)
-                    .filter(
-                        Event.track_id == active_track_id(),
-                        SpectatorOrderItem.qr_code.isnot(None),
-                    )
-                )
-                for term in terms:
-                    like = f"%{term}%"
-                    driver_query = driver_query.filter(
-                        or_(
-                            User.first_name.ilike(like),
-                            User.last_name.ilike(like),
-                            User.username.ilike(like),
-                        )
-                    )
-                    spectator_query = spectator_query.filter(
-                        or_(
-                            SpectatorOrder.guest_full_name.ilike(like),
-                            SpectatorOrder.vendor_business_name.ilike(like),
-                            User.first_name.ilike(like),
-                            User.last_name.ilike(like),
-                            User.username.ilike(like),
-                            VendorAccount.full_name.ilike(like),
-                            VendorAccount.business_name.ilike(like),
-                        )
-                    )
+                state = "matches" if results else "no_matches"
+    except GateError as exc:
+        error = str(exc)
+        state = exc.code
 
-                for registration in driver_query.limit(25).all():
-                    order = (
-                        DriverTicketOrder.query.filter_by(
-                            event_id=registration.event_id,
-                            user_id=registration.user_id,
-                        )
-                        .order_by(DriverTicketOrder.created_at.desc())
-                        .first()
-                    )
-                    lookup_results.append(
-                        {
-                            "code": registration.checkin_code,
-                            "event": registration.event,
-                            "name": f"{registration.user.first_name} {registration.user.last_name}".strip(),
-                            "ticket_label": "Driver admission",
-                            "state": driver_ticket_state(registration, order),
-                        }
-                    )
-
-                for ticket_item in spectator_query.limit(25).all():
-                    order = ticket_item.order
-                    if ticket_item.ticket_category == "vendor":
-                        result_name = (
-                            order.vendor.business_name
-                            if order.vendor else (order.vendor_business_name or order.guest_full_name or "Vendor")
-                        )
-                        category_label = "Vendor"
-                    else:
-                        result_name = order.guest_full_name or (
-                            f"{order.buyer.first_name} {order.buyer.last_name}".strip()
-                            if order.buyer else "Guest"
-                        )
-                        category_label = "Spectator"
-                    lookup_results.append(
-                        {
-                            "code": ticket_item.qr_code,
-                            "event": ticket_item.event,
-                            "name": result_name,
-                            "ticket_label": f"{category_label} · {ticket_item.ticket_type_name}",
-                            "state": spectator_ticket_state(ticket_item),
-                        }
-                    )
-
-                today = date.today()
-                lookup_results.sort(
-                    key=lambda result: (
-                        0 if result["event"].event_date == today else (
-                            1 if result["event"].event_date > today else 2
-                        ),
-                        abs((result["event"].event_date - today).days),
-                        result["name"].casefold(),
-                    )
-                )
-                lookup_results = lookup_results[:30]
-                verification_state = "matches" if lookup_results else "no_matches"
+    scanner_active = bool(selected_event and not history and (
+        fields.get("scanner_active") == "1" if request.method == "POST" else fields.get("scanner") == "1"
+    ))
     return render_template(
         "employee/ticket_verification.html",
         lookup=lookup,
-        code=code,
-        item=item,
-        driver_registration=driver_registration,
-        driver_order=driver_order,
-        lookup_results=lookup_results,
-        verification_state=verification_state,
+        code=normalize_ticket_code(lookup),
+        item=ticket.record if ticket and ticket.kind != "driver" else None,
+        driver_registration=ticket.record if ticket and ticket.kind == "driver" else None,
+        driver_order=ticket.order if ticket and ticket.kind == "driver" else None,
+        lookup_results=results,
+        verification_state=state,
         scanner_active=scanner_active,
+        selected_event=selected_event,
+        today=today,
+        events=[] if history else gate_events(track_id, today).all(),
+        history=history,
+        history_date=day,
+        history_max=today - timedelta(days=1),
+        gate_error=error,
     )
 
 
@@ -2687,6 +2557,19 @@ def driver_checkin(event_id, registration_id):
     if guard:
         return guard
     registration = _load_registration_for_track(event_id, registration_id)
+    return_to = (request.form.get("return_to") or "participants").strip()
+    if return_to == "ticket_scanner":
+        db.session.refresh(registration.event, with_for_update=True)
+        scanner_url = url_for(
+            "employee.ticket_verification", event_id=event_id, code=registration.checkin_code,
+            **({"scanner": 1} if request.form.get("scanner_active") == "1" else {}),
+        )
+        if registration.event.event_date != rental_today():
+            flash("Check-in is only available for today's events.", "error")
+            return redirect(url_for("employee.ticket_verification"))
+        if driver_gate_state(registration, driver_gate_order(registration)) == "unpaid":
+            flash("Payment has not been confirmed for this driver ticket.", "error")
+            return redirect(scanner_url)
     waiver_status, _ = event_waiver_status(registration.event, registration.user_id, lock=True)
     db.session.refresh(registration, with_for_update=True)
     if waiver_status not in {"signed", "not_required"}:
@@ -2700,7 +2583,6 @@ def driver_checkin(event_id, registration_id):
         db.session.commit()
         flash(f"{registration.user.first_name} {registration.user.last_name} checked in.", "success")
 
-    return_to = (request.form.get("return_to") or "participants").strip()
     if return_to == "event":
         return redirect(url_for("employee.event_detail", event_id=event_id, view="participants"))
     if return_to == "inspection":
@@ -2722,13 +2604,7 @@ def driver_checkin(event_id, registration_id):
     if return_to == "run_groups":
         return redirect(url_for("employee.event_detail", event_id=event_id, view="slots"))
     if return_to == "ticket_scanner":
-        return redirect(
-            url_for(
-                "employee.ticket_verification",
-                code=registration.checkin_code,
-                **({"scanner": 1} if request.form.get("scanner_active") == "1" else {}),
-            )
-        )
+        return redirect(scanner_url)
     return redirect(url_for("employee.participants", event_id=event_id))
 
 
@@ -2834,6 +2710,7 @@ def event_detail(event_id):
         lineup_lanes=lineup_lanes,
         class_options=class_options,
         today=date.today(),
+        gate_today=rental_today(),
     )
 
 
@@ -3002,24 +2879,19 @@ def ticket_checkin(event_id, item_id):
     guard = require_employee()
     if guard:
         return guard
-    event = Event.query.filter_by(id=event_id, track_id=active_track_id()).first_or_404()
-    item = SpectatorOrderItem.query.filter_by(id=item_id, event_id=event.id).first_or_404()
+    event = Event.query.filter_by(id=event_id, track_id=active_track_id()).with_for_update().first_or_404()
+    if event.event_date != rental_today():
+        flash("Check-in is only available for today's events.", "error")
+        return redirect(url_for("employee.ticket_verification"))
+    item = SpectatorOrderItem.query.filter_by(id=item_id, event_id=event.id).with_for_update().first_or_404()
     scanner_active = request.form.get("scanner_active") == "1"
     scanner_url = url_for(
-        "employee.ticket_verification",
-        code=item.qr_code,
+        "employee.ticket_verification", event_id=event.id, code=item.qr_code,
         **({"scanner": 1} if scanner_active else {}),
     )
-    if not payment_is_confirmed(
-        item.order.payment_status,
-        item.order.payment_method,
-        item.order.total_cents,
-        item.order.provider_transaction_id,
-    ):
-        flash("This ticket cannot be checked in because payment is not complete.", "error")
-        return redirect(scanner_url)
-    if item.checked_in_at:
-        flash("Ticket already checked in.", "error")
+    state = spectator_gate_state(item)
+    if state != "valid":
+        flash("Payment has not been confirmed for this ticket." if state == "unpaid" else "Ticket already checked in.", "error")
         return redirect(scanner_url)
     item.checked_in_at = datetime.utcnow()
     if current_user.account_type == "employee":

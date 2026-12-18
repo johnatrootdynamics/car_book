@@ -1,0 +1,19 @@
+.ticket-gate-link { color: var(--brand-accent); font-size: .8rem; font-weight: 700; white-space: nowrap; }
+.ticket-gate-link:hover { text-decoration: underline; }
+.ticket-gate-picker, .ticket-gate-scope, .ticket-gate-empty { margin: 0; padding: 14px; }
+.ticket-gate-picker { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) auto; align-items: end; }
+.ticket-gate-picker label { display: grid; gap: 5px; }
+.ticket-gate-scope { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ticket-gate-scope > i { color: var(--brand-accent); }
+.ticket-gate-scope > div { display: grid; gap: 2px; flex: 1 1 160px; min-width: 0; }
+.ticket-gate-scope small, .ticket-gate-empty span { color: var(--ui-muted); font-size: .8rem; }
+.ticket-gate-empty { display: grid; gap: 4px; }
+.ticket-verify-page .ticket-scan-card form[method="get"] { grid-template-columns: minmax(0, 175px) minmax(0, 1fr); }
+.ticket-history-event { margin: 0; grid-column: 1 / -1; color: var(--ui-muted); }
+.ticket-verify-page .ticket-name-result-copy small { white-space: normal; overflow-wrap: anywhere; }
+.ticket-verify-page .ticket-verification-result.invalid { color: var(--brand-danger); }
+@media (max-width: 600px) {
+  .ticket-verify-page .ticket-verify-header { flex-direction: row; align-items: baseline; }
+  .ticket-verify-page .ticket-scan-card form[method="get"] { grid-template-columns: minmax(0, 1fr); }
+  .ticket-gate-picker { grid-template-columns: minmax(0, 1fr); }
+}

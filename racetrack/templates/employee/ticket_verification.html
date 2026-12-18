@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block page_styles %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='ticket-gate.css') }}">
+{% endblock %}
 {% block content %}
 <div class="ticket-verify-page"
      data-ticket-scanner
@@ -7,44 +10,92 @@
      data-verification-state="{{ verification_state or '' }}">
   <header class="ticket-verify-header">
     <div>
-      <p class="shop-eyebrow">Gate operations</p>
-      <h2>Verify Event Ticket</h2>
-      <p>Scan a ticket or find a driver, spectator, or vendor by name without leaving this screen.</p>
+      <h2>{{ 'Ticket history' if history else 'Ticket scanner' }}</h2>
+      {% if history %}
+        <p>Look up tickets from past events at your track.</p>
+      {% endif %}
     </div>
-    {% if scanner_active %}
-      <span class="ticket-scanner-live"><i class="bi bi-broadcast-pin" aria-hidden="true"></i> Continuous scanner on</span>
-    {% endif %}
+    <a class="ticket-gate-link" href="{{ url_for('employee.ticket_verification') if history else url_for('employee.ticket_verification', history=1, code=lookup if lookup and not selected_event else none) }}">
+      {{ 'Back to scanner' if history else 'Ticket history' }}
+    </a>
   </header>
 
+  {% if not history %}
+    {% if selected_event %}
+      <div class="card ticket-gate-scope">
+        <i class="bi bi-calendar-event" aria-hidden="true"></i>
+        <div><strong>{{ selected_event.event_name }}</strong><small>{{ selected_event.event_date.strftime('%b %-d, %Y') }}{% if selected_event.event_start_time %} · {{ selected_event.event_start_time.strftime('%-I:%M %p') }}{% endif %}</small></div>
+        {% if scanner_active %}
+          <span class="ticket-scanner-live"><i class="bi bi-broadcast-pin" aria-hidden="true"></i> Scanner on</span>
+        {% endif %}
+        <a class="ticket-gate-link" href="{{ url_for('employee.ticket_verification') }}">Switch event</a>
+      </div>
+    {% elif events %}
+      <form method="get" action="{{ url_for('employee.ticket_verification') }}" class="card ticket-gate-picker">
+        {% if lookup %}<input type="hidden" name="code" value="{{ lookup }}">{% endif %}
+        <label for="gate-event">Today's events
+          <select id="gate-event" name="event_id" required>
+            <option value="">Select an event</option>
+            {% for event in events %}<option value="{{ event.id }}">{{ event.event_name }}{% if event.event_start_time %} · {{ event.event_start_time.strftime('%-I:%M %p') }}{% endif %}</option>{% endfor %}
+          </select>
+        </label>
+        <button type="submit" class="btn">Open scanner</button>
+      </form>
+    {% else %}
+      <section class="card ticket-gate-empty"><strong>No events today</strong><span>{{ today.strftime('%B %-d, %Y') }}</span></section>
+    {% endif %}
+  {% endif %}
+
+  {% if history or selected_event %}
   <section class="card ticket-scan-card">
-    <form method="post" action="{{ url_for('employee.ticket_verification') }}" data-ticket-qr-form>
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="scanner_active" value="{{ '1' if scanner_active else '0' }}" data-ticket-scanner-active>
+    <form method="{{ 'get' if history else 'post' }}" action="{{ url_for('employee.ticket_verification') }}" {{ 'data-ticket-qr-form' if not history }}>
+      {% if selected_event %}<input type="hidden" name="event_id" value="{{ selected_event.id }}">{% endif %}
+      {% if history %}
+        <input type="hidden" name="history" value="1">
+        {% if selected_event %}<p class="ticket-history-event">{{ selected_event.event_name }} · <a class="ticket-gate-link" href="{{ url_for('employee.ticket_verification', history=1) }}">All past events</a></p>{% endif %}
+        <label class="ticket-history-date">Event date (optional)
+          <input type="date" name="date" value="{{ history_date or '' }}" max="{{ history_max }}" {{ 'disabled' if selected_event }}>
+        </label>
+      {% else %}
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="scanner_active" value="{{ '1' if scanner_active else '0' }}" data-ticket-scanner-active>
+      {% endif %}
       <label>
         <span>Ticket code or attendee name</span>
         <div class="ticket-code-entry">
-          <input type="text" name="code" value="{{ lookup }}" placeholder="Scan a ticket or enter a name" autocomplete="off" spellcheck="false" data-ticket-qr-input {% if not scanner_active %}autofocus{% endif %}>
+          <input type="text" name="code" value="{{ lookup }}" placeholder="{{ 'Search by name, email, or code' if history else 'Scan a ticket or enter a name' }}" autocomplete="off" spellcheck="false" data-ticket-qr-input {% if not scanner_active %}autofocus{% endif %} required>
           <button type="submit" class="btn">Find ticket</button>
         </div>
       </label>
-      <button type="button" class="btn btn-secondary ticket-camera-button" data-ticket-camera-start><i class="bi bi-camera" aria-hidden="true"></i> Start continuous scanner</button>
+      {% if not history %}<button type="button" class="btn btn-secondary ticket-camera-button" data-ticket-camera-start><i class="bi bi-camera" aria-hidden="true"></i> Start continuous scanner</button>{% endif %}
     </form>
     <div class="ticket-camera-panel" data-ticket-camera-panel hidden>
       <div id="ticket-qr-reader" data-ticket-qr-reader></div>
       <p class="muted-line" data-ticket-camera-status>Point the camera at the ticket QR code.</p>
     </div>
   </section>
+  {% endif %}
 
-  {% if verification_state == 'matches' %}
+  {% if gate_error %}
+    <section class="ticket-verification-result invalid" role="alert">
+      <i class="bi bi-exclamation-circle" aria-hidden="true"></i><div><strong>{{ gate_error }}</strong></div>
+    </section>
+  {% elif verification_state == 'matches' %}
     <section class="card ticket-name-results">
-      <header><div><span>Name lookup</span><h3>{{ lookup_results|length }} matching ticket{{ '' if lookup_results|length == 1 else 's' }}</h3></div><small>Select the correct event and ticket before checking in.</small></header>
+      <header><h3>{{ lookup_results|length }} matching ticket{{ '' if lookup_results|length == 1 else 's' }}</h3></header>
       <div class="ticket-name-result-list">
         {% for result in lookup_results %}
           <article>
-            <div class="ticket-name-avatar"><i class="bi {{ 'bi-car-front-fill' if result.ticket_label == 'Driver admission' else ('bi-shop' if result.ticket_label.startswith('Vendor') else 'bi-person-fill') }}" aria-hidden="true"></i></div>
-            <div class="ticket-name-result-copy"><strong>{{ result.name }}</strong><span>{{ result.ticket_label }}</span><small>{{ result.event.event_name }} · {{ result.event.event_date.strftime('%b %-d, %Y') }}</small></div>
-            <span class="ticket-match-state {{ result.state }}">{{ 'Ready' if result.state == 'valid' else ('Used' if result.state == 'used' else 'Unpaid') }}</span>
-            <a class="btn btn-sm" href="{{ url_for('employee.ticket_verification', code=result.code, scanner=1) if scanner_active else url_for('employee.ticket_verification', code=result.code) }}">Review</a>
+            <div class="ticket-name-avatar"><i class="bi {{ 'bi-car-front-fill' if result.kind == 'driver' else ('bi-shop' if result.kind == 'vendor' else 'bi-person-fill') }}" aria-hidden="true"></i></div>
+            <div class="ticket-name-result-copy">
+              <strong>{{ result.name }}</strong><span>{{ result.ticket_type }}</span>
+              {% if history %}
+                <small>{{ result.event.event_name }} · {{ result.event.event_date.strftime('%b %-d, %Y') }}</small>
+                <small>{{ result.code }}</small>
+              {% endif %}
+            </div>
+            <span class="ticket-match-state {{ result.state }}">{{ ('Confirmed' if history else 'Ready') if result.state == 'valid' else (('Checked in' if history else 'Used') if result.state == 'used' else 'Unpaid') }}</span>
+            {% if not history %}<a class="btn btn-sm" href="{{ url_for('employee.ticket_verification', event_id=selected_event.id, code=result.code, scanner=1 if scanner_active else none) }}">Review</a>{% endif %}
           </article>
         {% endfor %}
       </div>
@@ -52,12 +103,7 @@
   {% elif verification_state == 'no_matches' %}
     <section class="ticket-verification-result invalid">
       <i class="bi bi-person-x-fill" aria-hidden="true"></i>
-      <div><strong>No matching tickets</strong><p>No driver, spectator, or vendor ticket at this track matches “{{ lookup }}”.</p></div>
-    </section>
-  {% elif verification_state == 'invalid' %}
-    <section class="ticket-verification-result invalid">
-      <i class="bi bi-x-circle-fill" aria-hidden="true"></i>
-      <div><strong>Ticket not found</strong><p>This code does not belong to a driver, spectator, or vendor ticket for your track.</p></div>
+      <div><strong>No matching tickets</strong><p>No ticket {{ "in this history search" if history else "for this event" }} matches “{{ lookup }}”.</p></div>
     </section>
   {% elif verification_state == 'unpaid' %}
     <section class="ticket-verification-result invalid">
@@ -140,7 +186,7 @@
         </form>
       {% endif %}
     </section>
-  {% else %}
+  {% elif selected_event and not history %}
     <section class="ticket-scan-empty">
       <i class="bi bi-qr-code-scan" aria-hidden="true"></i>
       <p>Ready to scan</p>
@@ -150,5 +196,5 @@
 </div>
 {% endblock %}
 {% block scripts %}
-  <script src="{{ url_for('static', filename='vendor/html5-qrcode-2.3.8/html5-qrcode.min.js') }}"></script>
+  {% if selected_event and not history %}<script src="{{ url_for('static', filename='vendor/html5-qrcode-2.3.8/html5-qrcode.min.js') }}"></script>{% endif %}
 {% endblock %}
