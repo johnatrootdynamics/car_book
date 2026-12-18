@@ -2,6 +2,7 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { DriverSpaceSwitch, type DriverSpace } from '@/components/DriverSpaceSwitch';
+import { NotificationBell } from '@/components/NotificationBell';
 import { Card, Empty, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { eventDate } from '@/lib/format';
 import { palette } from '@/lib/theme';
@@ -35,7 +36,7 @@ export default function HomeScreen() {
     const spaceSwitch = <DriverSpaceSwitch active={driverSpace} onChange={setDriverSpace} />;
     return driverSpace === 'social'
       ? <CommunityExperience spaceSwitch={spaceSwitch} />
-      : <Screen header={spaceSwitch} scroll={false} />;
+      : <Screen header={<View style={styles.driverHeader}>{spaceSwitch}<NotificationBell /></View>} scroll={false} />;
   }
   if (!account || (!data && !error)) return <Loading />;
   if (account.type === 'employee' && data && 'events' in data) { const staff = data as StaffHome; const stats = staff.stats || { upcoming_events: staff.events.length, upcoming_drivers: 0 }; return <Screen>
@@ -60,5 +61,6 @@ export default function HomeScreen() {
 
 function EventRow({ event }: { event: TrackEvent }) { return <Pressable onPress={() => router.push(`/event/${event.id}`)}><Card style={styles.event}><View style={{ flex: 1 }}><Text style={ui.title}>{event.name}</Text><Text style={ui.body}>{eventDate(event.date)} · {event.track.name}</Text></View><Text style={styles.arrow}>›</Text></Card></Pressable>; }
 const styles = StyleSheet.create({
+  driverHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   stats: { flexDirection: 'row', gap: 9 }, stat: { flex: 1, alignItems: 'center', paddingHorizontal: 4 }, adminStats: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 }, adminStat: { width: '48%', alignItems: 'center' }, statValue: { color: palette.ink, fontSize: 23, fontWeight: '900' }, statLabel: { color: palette.muted, fontSize: 11, fontWeight: '700', marginTop: 2 }, event: { flexDirection: 'row', alignItems: 'center', gap: 12 }, arrow: { color: palette.accent, fontSize: 30, fontWeight: '400' }, scanAction: { backgroundColor: palette.primary, borderRadius: 19, padding: 17, flexDirection: 'row', alignItems: 'center', gap: 13 }, scanTitle: { color: 'white', fontSize: 17, fontWeight: '900' }, scanDetail: { color: palette.ink, fontSize: 13, marginTop: 3 },
 });

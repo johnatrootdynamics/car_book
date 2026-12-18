@@ -112,6 +112,64 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertEqual(private_names, ["My confirmed private day"])
         self.assertTrue(any(event["type"] == "public" for event in events))
 
+    def test_private_day_notifications_update_live_and_share_read_state(self):
+        mobile = "/api/v1/mobile/driver/notifications"
+        web = "/user/notifications"
+        origin = "https://localhost"
+        host_id, guest_id = self.driver_ids
+        with self.app.app_context():
+            guest = db.session.get(User, guest_id)
+            guest_session = {"_user_id": guest.get_id(), "credential_version": credential_fingerprint(guest)}
+            self.book(self.slot("Invite before the bell", 3), host_id, confirmed=True)
+            self.book(self.slot("Invite while online", 4), host_id, confirmed=True)
+            db.session.flush()
+            old_event = Event.query.filter_by(event_name="Invite before the bell").one()
+            new_event = Event.query.filter_by(event_name="Invite while online").one()
+            old_invite = PrivateRentalInvitation(event_id=old_event.id, recipient_id=guest.id,
+                                                 created_at=datetime.utcnow() - timedelta(days=2))
+            db.session.add(old_invite)
+            db.session.flush()
+            old_id, event_id = old_invite.id, new_event.id
+            db.session.commit()
+
+        browser = self.app.test_client()
+        with browser.session_transaction(base_url=origin) as session:
+            session.update(guest_session)
+        self.assertEqual(browser.get(web + "/state", base_url=origin).json, {"unread_count": 1})
+        prior = self.client.get(mobile, headers=self.other_headers).json
+        self.assertEqual([notice["id"] for notice in prior["notifications"]], [old_id])
+        management = f"{self.checkout}/events/{event_id}/guests"
+        for expected in (1, 0):
+            sent = self.client.post(management, headers=self.driver_headers, json={"driver_ids": [guest_id]})
+            self.assertEqual(sent.json["sent"], expected)
+        state = browser.get(web + "/state?inbox=1", base_url=origin)
+        self.assertEqual(state.json["unread_count"], 2)
+        self.assertIn("Invite while online", state.json["inbox_html"])
+        self.assertIn("no-store", state.headers["Cache-Control"])
+        new_item = self.client.get(mobile, headers=self.other_headers).json["notifications"][0]
+        self.assertEqual(new_item["event_name"], "Invite while online")
+        self.assertFalse(new_item["read"])
+        self.assertEqual(self.client.get(mobile, headers=self.driver_headers).json["notifications"], [])
+        open_path = f"{mobile}/{new_item['id']}/open"
+        self.assertEqual(self.client.post(open_path, headers=self.driver_headers).status_code, 404)
+        self.assertEqual(self.client.post(open_path, headers=self.other_headers).json,
+                         {"event_id": event_id, "unread_count": 1})
+        self.assertEqual(self.client.post(open_path, headers=self.other_headers).json["unread_count"], 1)
+        page = browser.get(web, base_url=origin)
+        invite_path = f"{web}/{old_id}/open"
+        self.assertEqual(browser.post(invite_path, base_url=origin).status_code, 400)
+        token = PageMarkup(page.get_data(as_text=True)).csrf_token
+        opened = browser.post(invite_path, base_url=origin, headers={"Referer": origin + web}, data={"csrf_token": token})
+        self.assertIn("/private-rentals/invitations/", opened.location)
+        read = self.client.get(mobile, headers=self.other_headers).json
+        self.assertEqual(read["unread_count"], 0)
+        self.assertTrue(all(notice["read"] for notice in read["notifications"]))
+        with self.app.app_context():
+            db.session.add(UserBlock(blocker_user_id=guest_id, blocked_user_id=host_id))
+            db.session.commit()
+        self.assertEqual(self.client.get(mobile, headers=self.other_headers).json["notifications"], [])
+        self.assertEqual(self.client.post(open_path, headers=self.other_headers).status_code, 404)
+
     def test_rental_discovery_requires_a_driver_account(self):
         route = f"{self.route}/private-rentals"
         self.assertEqual(self.client.get(route).status_code, 401)

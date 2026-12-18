@@ -1,10 +1,10 @@
-from datetime import date, timedelta
+from datetime import datetime
 
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import selectinload
 
 from ..models import Event, EventRegistration, PrivateRentalBooking, PrivateRentalInvitation, User, UserBlock, db
-from .rental_service import RentalInviteError, confirmed_private_rental, rental_invite_open
+from .rental_service import RentalInviteError, confirmed_private_rental, rental_invite_open, rental_local_now
 
 
 def _blocked_between(user_id, counterpart_id):
@@ -135,11 +135,43 @@ def _received_invites_query(user_id):
     )
 
 
+def _actionable_invites_query(user_id):
+    now = rental_local_now()
+    return _received_invites_query(user_id).filter(
+        ~_registration_exists(Event.id, user_id),
+        or_(Event.event_date > now.date(), and_(
+            Event.event_date == now.date(),
+            or_(Event.event_end_time.is_(None), Event.event_end_time > now.time()),
+        )),
+    )
+
+
 def received_private_rental_invites(user_id):
-    events = _received_invites_query(user_id).options(selectinload(Event.track), selectinload(Event.private_owner)).filter(
-        Event.event_date >= date.today() - timedelta(days=1), ~_registration_exists(Event.id, user_id),
-    ).order_by(Event.event_date, Event.event_start_time, Event.id).all()
-    return [event for event in events if rental_invite_open(event)]
+    return _actionable_invites_query(user_id).options(selectinload(Event.track), selectinload(Event.private_owner)).order_by(
+        Event.event_date, Event.event_start_time, Event.id,
+    ).all()
+
+
+def unread_private_invites(user_id):
+    return _actionable_invites_query(user_id).filter(PrivateRentalInvitation.read_at.is_(None)).count()
+
+
+def private_invite_notifications(user_id):
+    return (_actionable_invites_query(user_id).options(selectinload(Event.track), selectinload(Event.private_owner))
+            .add_entity(PrivateRentalInvitation)
+            .order_by(PrivateRentalInvitation.created_at.desc(), PrivateRentalInvitation.id.desc()).all())
+
+
+def mark_private_invite_read(user_id, invitation_id):
+    row = (_actionable_invites_query(user_id).filter(PrivateRentalInvitation.id == invitation_id)
+           .with_entities(PrivateRentalInvitation.id, Event.id.label("event_id")).first())
+    if not row:
+        return None
+    PrivateRentalInvitation.query.filter_by(id=invitation_id, recipient_id=user_id, read_at=None).update(
+        {PrivateRentalInvitation.read_at: datetime.utcnow()}, synchronize_session=False,
+    )
+    db.session.commit()
+    return row.event_id
 
 
 def private_rental_for_invited_driver(event_id, user_id, *, for_update=False):

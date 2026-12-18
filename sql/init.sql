@@ -435,6 +435,7 @@ CREATE TABLE IF NOT EXISTS private_rental_invitations (
   event_id INT NOT NULL,
   recipient_id INT NOT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  read_at DATETIME NULL,
   CONSTRAINT fk_rental_invite_event FOREIGN KEY (event_id) REFERENCES events(id) ON DELETE CASCADE,
   CONSTRAINT fk_rental_invite_recipient FOREIGN KEY (recipient_id) REFERENCES users(id) ON DELETE CASCADE,
   UNIQUE KEY uniq_private_rental_invitation (event_id, recipient_id),

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { ActivityIndicator, Alert, Image, Linking, Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { NotificationBell } from '@/components/NotificationBell';
 import { Card, Empty, Field, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { eventDate } from '@/lib/format';
 import { palette, shadow } from '@/lib/theme';
@@ -389,6 +390,7 @@ function SocialHeader({ mode, requestCount, spaceSwitch, onActivity, onCompose }
         <SymbolView name={{ ios: mode === 'activity' ? 'heart.fill' : 'heart', android: mode === 'activity' ? 'favorite' : 'favorite_border', web: mode === 'activity' ? 'favorite' : 'favorite_border' } as any} tintColor={mode === 'activity' ? palette.accent : palette.ink} size={25} />
         {requestCount ? <View style={styles.headerBadge}><Text style={styles.headerBadgeText}>{requestCount > 9 ? '9+' : requestCount}</Text></View> : null}
       </Pressable>
+      <NotificationBell />
     </View>
   </View>;
 }

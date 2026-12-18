@@ -99,12 +99,15 @@ from .services.rental_service import (
 from .services.rental_invite_service import (
     find_private_rental_guests,
     hosted_private_rental,
+    mark_private_invite_read,
+    private_invite_notifications,
     private_rental_attendee,
     update_private_day_details,
     private_rental_for_invited_driver,
     private_rental_guest_list,
     received_private_rental_invites,
     send_private_rental_invitations,
+    unread_private_invites,
 )
 from .services.rental_calendar_service import (
     customer_rental_slots, lock_rental_track, refresh_rental_calendar, rental_day_is_unavailable, rental_today,
@@ -1490,6 +1493,46 @@ def private_rental_account_invite(event_id):
         return guard
     event = private_rental_for_invited_driver(event_id, current_user.id, for_update=request.method == "POST")
     return _private_rental_invite_page(event, named_invitation=True)
+
+
+@user_bp.get("/notifications")
+@login_required
+def notifications():
+    guard = require_user()
+    if guard:
+        return guard
+    items = private_invite_notifications(current_user.id)
+    return render_template("user/notifications.html", items=items), 200, {"Cache-Control": "private, no-store"}
+
+
+@user_bp.get("/notifications/state")
+@login_required
+def notification_state():
+    guard = require_user()
+    if guard:
+        return guard
+    if request.args.get("inbox") == "1":
+        items = private_invite_notifications(current_user.id)
+        payload = {
+            "unread_count": sum(invite.read_at is None for _, invite in items),
+            "inbox_html": render_template("user/_notification_list.html", items=items),
+        }
+    else:
+        payload = {"unread_count": unread_private_invites(current_user.id)}
+    return jsonify(payload), 200, {"Cache-Control": "private, no-store"}
+
+
+@user_bp.post("/notifications/<int:invitation_id>/open")
+@login_required
+def open_notification(invitation_id):
+    guard = require_user()
+    if guard:
+        return guard
+    event_id = mark_private_invite_read(current_user.id, invitation_id)
+    if event_id is None:
+        flash("This invitation is no longer available.", "info")
+        return redirect(url_for("user.notifications"))
+    return redirect(url_for("user.private_rental_account_invite", event_id=event_id))
 
 
 def _private_rental_invite_page(event, *, token=None, named_invitation=False):

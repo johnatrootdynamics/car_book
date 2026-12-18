@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block content %}
+<div class="notifications-page">
+  <header class="page-header"><h2>Notifications</h2></header>
+  <div data-notification-inbox>{% include 'user/_notification_list.html' %}</div>
+</div>
+{% endblock %}

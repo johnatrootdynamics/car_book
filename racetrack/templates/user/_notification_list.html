@@ -1,0 +1,24 @@
+{% if items %}
+<ul class="card notification-list" aria-label="Notifications">
+  {% for event, invite in items %}
+  <li class="notification-item{% if not invite.read_at %} notification-unread{% endif %}">
+    <span class="notification-icon"><i class="bi bi-calendar-event" aria-hidden="true"></i></span>
+    <div class="notification-copy">
+      <strong>{{ event.event_name }}</strong>
+      <span>{{ event.private_owner.first_name }} {{ event.private_owner.last_name }} invited you to a private day.</span>
+      <small>{{ event.track.name }} · {{ event.event_date.strftime('%b %-d, %Y') }}</small>
+    </div>
+    <form method="post" action="{{ url_for('user.open_notification', invitation_id=invite.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if not invite.read_at %}<span class="notification-new">New</span>{% endif %}
+      <button class="btn btn-secondary btn-sm" type="submit">View invite</button>
+    </form>
+  </li>
+  {% endfor %}
+</ul>
+{% else %}
+<section class="card notification-empty">
+  <strong>You’re all caught up</strong>
+  <p>Private day invitations will appear here.</p>
+</section>
+{% endif %}

@@ -147,11 +147,14 @@ from .services.rental_service import (
 from .services.rental_invite_service import (
     find_private_rental_guests,
     hosted_private_rental,
+    mark_private_invite_read,
+    private_invite_notifications,
     private_rental_for_invited_driver,
     private_rental_guest_list,
     update_private_day_details,
     received_private_rental_invites,
     send_private_rental_invitations,
+    unread_private_invites,
 )
 from .services.gate_service import (
     GateError, driver_gate_order, driver_gate_state, driver_gate_ticket, gate_event, gate_events,
@@ -2927,6 +2930,40 @@ def driver_private_rental_invitations():
         {"event": _event_payload(event), "host": _rental_guest_payload(event.private_owner)}
         for event in received_private_rental_invites(g.mobile_user.id)
     ]})
+
+
+@mobile_api_bp.get("/driver/notifications")
+@mobile_login_required("user")
+def driver_notifications():
+    user_id = g.mobile_user.id
+    items = private_invite_notifications(user_id)
+    payload = {
+        "unread_count": sum(invite.read_at is None for _, invite in items),
+        "notifications": [
+            {
+                "id": invite.id,
+                "kind": "private_day_invite",
+                "read": invite.read_at is not None,
+                "host_name": _rental_guest_payload(event.private_owner)["name"],
+                "event_id": event.id,
+                "event_name": event.event_name,
+                "event_date": event.event_date.isoformat(),
+                "track_name": event.track.name,
+            }
+            for event, invite in items
+        ],
+    }
+    return jsonify(payload), 200, {"Cache-Control": "private, no-store"}
+
+
+@mobile_api_bp.post("/driver/notifications/<int:invitation_id>/open")
+@mobile_login_required("user")
+def driver_open_notification(invitation_id):
+    user_id = g.mobile_user.id
+    event_id = mark_private_invite_read(user_id, invitation_id)
+    if event_id is None:
+        return _json_error("This invitation is no longer available.", 404, "invitation_unavailable")
+    return jsonify({"event_id": event_id, "unread_count": unread_private_invites(user_id)}), 200, {"Cache-Control": "private, no-store"}
 
 
 @mobile_api_bp.route("/driver/private-rentals/invitations/<int:event_id>", methods=["GET", "POST"])

@@ -359,6 +359,9 @@ def create_app():
         with db.engine.begin() as conn:
             _migrate_driver_waiver_status(conn)
             conn.exec_driver_sql(
+                "ALTER TABLE private_rental_invitations ADD COLUMN IF NOT EXISTS read_at DATETIME NULL"
+            )
+            conn.exec_driver_sql(
                 "ALTER TABLE private_rental_slots ADD COLUMN IF NOT EXISTS automatic TINYINT(1) NOT NULL DEFAULT 0"
             )
             conn.exec_driver_sql(

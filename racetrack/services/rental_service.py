@@ -29,12 +29,16 @@ def confirmed_private_rental(event):
     ).first()
 
 
-def rental_invite_open(event):
+def rental_local_now():
     try:
         timezone = ZoneInfo(current_app.config.get("TRACK_TIMEZONE") or "America/New_York")
     except ZoneInfoNotFoundError:
         timezone = ZoneInfo("UTC")
-    now = datetime.now(timezone)
+    return datetime.now(timezone)
+
+
+def rental_invite_open(event):
+    now = rental_local_now()
     return event.event_date > now.date() or (
         event.event_date == now.date() and (event.event_end_time is None or now.time() < event.event_end_time)
     )
