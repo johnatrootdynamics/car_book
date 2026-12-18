@@ -25,9 +25,9 @@
           {% set display_videos = produced_videos if produced_videos else ready_videos %}
           <div class="audience-history-detail-head">
             <strong>Drivers in this run</strong>
-            {% if run.id in shared_run_ids %}
+            {% if event.event_type != 'private' and run.id in shared_run_ids %}
               <span class="audience-run-shared"><i class="bi bi-check-circle-fill" aria-hidden="true"></i> Shared to My feed</span>
-            {% else %}
+            {% elif event.event_type != 'private' %}
               <form method="post" action="{{ url_for('user.attendee_run_share', event_id=event.id, run_id=run.id) }}" class="audience-run-share-form">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 <button type="submit"><i class="bi bi-share-fill" aria-hidden="true"></i> Share to My feed</button>

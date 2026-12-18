@@ -1,9 +1,13 @@
 from datetime import datetime, timedelta
 
-from ..models import TrackCarStatus, TrackRun, TrackRunParticipant, db
+from ..models import Event, SocialPost, TrackCarStatus, TrackRun, TrackRunParticipant, db
 
 
 AUTO_EXIT_SECONDS = 20
+
+
+def visible_community_run_posts():
+    return ~SocialPost.track_run.has(TrackRun.event.has(Event.event_type == "private"))
 
 
 def expire_stale_track_states(track_id, timeout_seconds=AUTO_EXIT_SECONDS):

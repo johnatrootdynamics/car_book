@@ -372,7 +372,7 @@ class MobilePrivateRentalsTest(unittest.TestCase):
         self.assertEqual(changed.location, invitation_path)
         joined = submit(invitation_path, car_id=self.car_ids[1])
         self.assertEqual(joined.location, f"/user/events/{booking['event_id']}")
-        details = web.get(joined.location, base_url=origin)
+        details = web.get(joined.location, base_url=origin, follow_redirects=True)
         self.assertIn(b"check-in QR code", details.data)
         self.assertNotIn(b"Rental total", details.data)
         self.assertNotIn(b"Copy link", details.data)

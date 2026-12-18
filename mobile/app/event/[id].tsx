@@ -1,3 +1,4 @@
+import { AttendeeEventTools } from '@/components/AttendeeEventTools';
 import { EventWaiverAction } from '@/components/EventWaiverAction';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
@@ -107,6 +108,8 @@ export default function EventDetailScreen() {
       </Card>
     </> : null}
 
+    {account?.type === 'user' ? <AttendeeEventTools key={event.id} event={event}
+      onDetailsSaved={details => setEvent(current => current ? { ...current, ...details } : current)} /> : null}
     {account?.type === 'user' && event.type === 'private' ? <>
       {event.can_manage_guests ? <Button title="Guest list & invites" tone="secondary" onPress={() => router.push(`/private-rentals/guests/${event.id}`)} /> : null}
       {event.registration?.qr_value ? <>

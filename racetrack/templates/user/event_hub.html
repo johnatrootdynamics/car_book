@@ -7,7 +7,7 @@
 <div class="spectator-detail-page event-owned-page">
   <nav class="spectator-detail-nav" aria-label="Event navigation">
     <a href="{{ url_for('user.dashboard') }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> Dashboard</a>
-    <a class="btn btn-secondary btn-sm" href="{{ url_for('user.event_detail', event_id=event.id) }}"><i class="bi bi-ticket-perforated" aria-hidden="true"></i> {{ 'Private day details' if event.event_type == 'private' else 'Buy more tickets' }}</a>
+    {% if event.event_type != 'private' %}<a class="btn btn-secondary btn-sm" href="{{ url_for('user.event_detail', event_id=event.id) }}"><i class="bi bi-ticket-perforated" aria-hidden="true"></i> Buy more tickets</a>{% endif %}
   </nav>
 
   <header class="event-owned-header">
@@ -54,6 +54,31 @@
       </aside>
     {% endif %}
   </header>
+  {% if event.event_type == 'private' %}
+    <section class="event-hub-panel event-hub-section" id="private-day-details">
+      <header class="event-hub-panel-head"><div><h3>Private day details</h3><p>Up to {{ event.driver_capacity }} drivers{% if private_booking %} · {{ money(private_booking.amount_cents) }} paid{% endif %}</p></div><i class="bi bi-lock" aria-hidden="true"></i></header>
+      {% if event.private_guest_notes %}<p class="event-hub-notice" style="white-space: pre-wrap;"><strong>Guest notes</strong>{{ '\n' }}{{ event.private_guest_notes }}</p>{% endif %}
+      {% if can_edit_private_day %}
+        <details class="event-header-vehicle">
+          <summary><i class="bi bi-pencil" aria-hidden="true"></i><span>Edit private day</span></summary>
+          <div class="event-header-vehicle-editor">
+            <form method="post" action="{{ url_for('user.private_day_details_update', event_id=event.id) }}" class="stack-form">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <label>Event name<input name="name" value="{{ event.event_name }}" maxlength="200" required></label>
+              <label>Guest notes<textarea name="guest_notes" maxlength="600" rows="3">{{ event.private_guest_notes or '' }}</textarea></label>
+              <button class="btn" type="submit">Save details</button>
+            </form>
+          </div>
+        </details>
+      {% endif %}
+      {% if driver_event_status %}
+        <details class="event-header-vehicle">
+          <summary><i class="bi bi-qr-code-scan" aria-hidden="true"></i><span>Check-in QR</span></summary>
+          <div class="event-header-vehicle-editor"><img src="{{ url_for('user.private_rental_checkin_qr', event_id=event.id) }}" width="150" height="150" loading="lazy" alt="Private day check-in QR code"></div>
+        </details>
+      {% endif %}
+    </section>
+  {% endif %}
   {% include 'user/_private_rental_share.html' %}
 
   <nav class="event-hub-nav" aria-label="Event sections">
@@ -61,6 +86,7 @@
     {% if event_schedule_context %}<a href="#run-schedule"><i class="bi bi-calendar2-week" aria-hidden="true"></i> Schedule</a>{% endif %}
     {% if driver_event_status %}<a href="#lineup-lanes"><i class="bi bi-signpost-split" aria-hidden="true"></i> Lineup lanes</a>{% endif %}
     <a href="#live-track"><i class="bi bi-broadcast-pin" aria-hidden="true"></i> Live track</a>
+    <a href="#run-history"><i class="bi bi-clock-history" aria-hidden="true"></i> Run history</a>
   </nav>
 
   {% if event_schedule_context or driver_event_status %}
@@ -85,7 +111,7 @@
 
   <section class="event-hub-panel event-hub-live event-hub-section" id="live-track" aria-labelledby="live-title" data-live-state-url="{{ url_for('user.attendee_live_state', event_id=event.id) }}" data-current-version="{{ event_live_context.current_version }}" data-history-version="{{ event_live_context.history_version }}">
     <header class="event-hub-panel-head"><div><span class="event-page-kicker">Live track</span><h3 id="live-title">Event activity</h3><p>Current track activity and completed runs update automatically.</p></div><span class="event-live-indicator"><i class="bi bi-circle-fill"></i> Live</span></header>
-    {% with active_run=event_live_context.active_run, completed_runs=event_live_context.completed_runs, shared_run_ids=event_live_context.shared_run_ids, vote_summary=event_live_context.vote_summary %}<div class="audience-current-section" data-live-current aria-live="polite">{% include 'user/_live_current_section.html' %}</div><div class="audience-history-section" data-live-history>{% include 'user/_live_history_section.html' %}</div>{% endwith %}
+    {% with active_run=event_live_context.active_run, completed_runs=event_live_context.completed_runs, shared_run_ids=event_live_context.shared_run_ids, vote_summary=event_live_context.vote_summary %}<div class="audience-current-section" data-live-current aria-live="polite">{% include 'user/_live_current_section.html' %}</div><div id="run-history" class="audience-history-section event-hub-section" data-live-history>{% include 'user/_live_history_section.html' %}</div>{% endwith %}
   </section>
   <dialog class="run-video-dialog" data-run-video-dialog><header><strong data-run-video-title>Run video</strong><button type="button" data-run-video-close aria-label="Close video"><i class="bi bi-x-lg"></i></button></header><video controls playsinline preload="metadata" data-run-video-player></video></dialog>
 </div>

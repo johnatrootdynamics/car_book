@@ -16,6 +16,7 @@ from .models import (
 )
 from .services.waiver_service import event_waiver_status
 from .services.payment_service import payment_is_confirmed
+from .services.rental_service import confirmed_private_rental
 
 
 scanner_api_bp = Blueprint("scanner_api", __name__, url_prefix="/api/v1/scanners")
@@ -95,7 +96,10 @@ def _driver_eligibility(event, tag):
     ).first()
     if not registration:
         return False, "Driver is not registered for this event"
-    if event.event_type != "private":
+    if event.event_type == "private":
+        if not confirmed_private_rental(event):
+            return False, "Private day booking is not confirmed"
+    else:
         ticket = DriverTicketOrder.query.filter_by(
             event_id=event.id, user_id=tag.car.user_id, car_id=tag.car_id
         ).order_by(DriverTicketOrder.created_at.desc()).first()
@@ -104,9 +108,11 @@ def _driver_eligibility(event, tag):
             ticket.amount_cents, ticket.provider_transaction_id,
         ):
             return False, "Driver ticket is not paid"
-    waiver_state, _ = event_waiver_status(event, registration.user_id, lock=True, replacement_only=True)
+    waiver_state, _ = event_waiver_status(
+        event, registration.user_id, lock=True, replacement_only=event.event_type != "private",
+    )
     if waiver_state == "missing":
-        return False, "Driver must sign the new event waiver"
+        return False, "Driver must sign the new event waiver" if event.waiver_revision else "Driver must sign the event waiver"
     inspection = Inspection.query.filter_by(event_registration_id=registration.id).first()
     if not inspection or not inspection.passed:
         return False, "Event inspection has not been passed"

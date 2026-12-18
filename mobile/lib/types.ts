@@ -21,6 +21,9 @@ export type TrackEvent = {
   track: { id: number; name: string; location: string };
   prices: { driver: number; spectator: number; vendor: number };
   has_driver_ticket?: boolean;
+  can_view_live_track?: boolean;
+  can_edit_private_day?: boolean;
+  guest_notes?: string | null;
   availability?: Record<string, { capacity: number; sold: number; remaining: number | null; unlimited: boolean; sold_out: boolean }>;
 };
 
@@ -80,6 +83,7 @@ export type RunVideo = {
 };
 
 export type DriverRun = {
+  can_share?: boolean;
   id: number;
   status: string;
   started_at: string;

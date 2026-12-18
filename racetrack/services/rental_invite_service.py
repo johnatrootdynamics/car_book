@@ -41,6 +41,34 @@ def hosted_private_rental(event_id, host_id, *, for_update=False):
     return event if event and confirmed_private_rental(event) else None
 
 
+def private_rental_attendee(event, user_id):
+    return bool(confirmed_private_rental(event)) and (
+        event.private_owner_user_id == user_id
+        or db.session.query(_registration_exists(event.id, user_id)).scalar()
+    )
+
+
+def update_private_day_details(event_id, host_id, fields):
+    event = hosted_private_rental(event_id, host_id, for_update=True)
+    if not event:
+        raise RentalInviteError("Private day not found.", "rental_not_found", 404)
+    if not rental_invite_open(event):
+        raise RentalInviteError("This private day has ended.", "rental_ended", 409)
+    if not isinstance(fields, dict) or not fields or fields.keys() - {"name", "guest_notes"}:
+        raise RentalInviteError("You can edit the event name and guest notes.", "invalid_fields", 400)
+    name = fields.get("name", event.event_name)
+    notes = fields.get("guest_notes", event.private_guest_notes or "")
+    name = " ".join(name.split()) if isinstance(name, str) else ""
+    if not 1 <= len(name) <= 200:
+        raise RentalInviteError("Enter an event name of up to 200 characters.", "invalid_name", 400)
+    if not isinstance(notes, str) or len(notes.strip()) > 600:
+        raise RentalInviteError("Guest notes can be up to 600 characters.", "invalid_notes", 400)
+    event.event_name = name
+    event.private_guest_notes = notes.strip() or None
+    db.session.commit()
+    return event
+
+
 def private_rental_guest_list(event):
     accepted = User.query.join(EventRegistration, EventRegistration.user_id == User.id).filter(
         EventRegistration.event_id == event.id, User.id != event.private_owner_user_id, User.deleted_at.is_(None),

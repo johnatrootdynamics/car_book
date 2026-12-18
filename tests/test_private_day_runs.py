@@ -1,0 +1,178 @@
+"""Private days use the track's standard scanner and camera workflow."""
+
+from datetime import datetime, time, timedelta
+import unittest
+from unittest.mock import patch
+
+from racetrack import csrf
+from racetrack.camera_api import _serializer, camera_api_bp
+from racetrack.employee_routes import employee_bp
+from racetrack.mobile_api import _access_token, mobile_api_bp
+from racetrack.models import (
+    CameraDevice, Car, Event, EventRegistration, Inspection, PrivateRentalBooking, PrivateRentalSlot,
+    RfidTag, ScannerDevice, SocialPost, Track, TrackRun, User, db,
+)
+from racetrack.scanner_api import _token_serializer, scanner_api_bp
+from racetrack.security import credential_fingerprint
+from racetrack.services.demo_data_service import create_demo_track
+from racetrack.services.rental_calendar_service import rental_today
+from test_browser_privacy import PageMarkup, make_privacy_test_app
+
+
+class PrivateDayRunsTest(unittest.TestCase):
+    origin = "https://localhost"
+
+    def setUp(self):
+        self.app = make_privacy_test_app()
+        self.app.register_blueprint(employee_bp)
+        for blueprint in (camera_api_bp, scanner_api_bp, mobile_api_bp):
+            self.app.register_blueprint(blueprint)
+            csrf.exempt(blueprint)
+        self.app.config.update(S3_BUCKET="test", S3_API_ENDPOINT_URL="https://storage.example.test",
+                               S3_ACCESS_KEY="test", S3_SECRET_KEY="test")
+        self.client = self.app.test_client()
+        with self.app.app_context():
+            today = rental_today()
+            demo = create_demo_track(today=today)
+            owner, guest, visitor = User.query.order_by(User.id).limit(3).all()
+            car = Car.query.filter_by(user_id=owner.id).first()
+            guest_car = Car.query.filter_by(user_id=guest.id).first()
+            # Use a dedicated track so no demo sessions compete for scanner observations.
+            track = Track(name="Private run test track", city="Albany", state="NY")
+            db.session.add(track)
+            db.session.flush()
+            slot = PrivateRentalSlot(track_id=track.id, slot_date=today + timedelta(days=1),
+                                     start_time=time(9), end_time=time(16), driver_limit=3, price_cents=15000)
+            event = Event(track_id=track.id, event_name="Private run test", event_type="private",
+                          private_owner_user_id=owner.id, event_date=slot.slot_date,
+                          event_start_time=slot.start_time, event_end_time=slot.end_time, driver_capacity=3)
+            db.session.add_all([slot, event])
+            db.session.flush()
+            booking = PrivateRentalBooking(slot_id=slot.id, user_id=owner.id, car_id=car.id, event_id=event.id,
+                                           status="confirmed", payment_status="paid", amount_cents=15000)
+            host_registration = EventRegistration(event_id=event.id, user_id=owner.id, car_id=car.id,
+                                                  checkin_code="DRT-PRIVATE-HOST", checked_in_at=datetime.utcnow())
+            guest_registration = EventRegistration(event_id=event.id, user_id=guest.id, car_id=guest_car.id,
+                                                   checkin_code="DRT-PRIVATE-GUEST")
+            entrance = ScannerDevice(device_uuid="test-private-entrance", track_id=track.id,
+                                     role="track_entrance", status="active")
+            exit_scanner = ScannerDevice(device_uuid="test-private-exit", track_id=track.id,
+                                         role="track_exit", status="active")
+            camera = CameraDevice(device_uuid="test-private-camera", track_id=track.id, status="active")
+            tag = RfidTag(epc="123ABC", public_serial="TEST-PRIVATE", activation_code_hash="test",
+                         car_id=car.id, status="active")
+            db.session.add_all([booking, host_registration, guest_registration, entrance, exit_scanner, camera, tag])
+            db.session.flush()
+            office = next(staff for staff in demo["track"].employees if staff.role == "office_staff")
+            db.session.add(Inspection(event_registration_id=host_registration.id,
+                                      inspected_by_employee_id=office.id, passed=True))
+            db.session.commit()
+            self.event_id, self.booking_id, self.today = event.id, booking.id, today
+            self.private_day = f"/api/v1/mobile/driver/events/{event.id}"
+            self.web_day = f"/user/events/{event.id}/my-event"
+            self.headers = {name: {"Authorization": f"Bearer {_access_token(account)}"}
+                            for name, account in (("owner", owner), ("guest", guest), ("visitor", visitor))}
+            self.sessions = {name: {"_user_id": account.get_id(), "credential_version": credential_fingerprint(account)}
+                             for name, account in (("owner", owner), ("guest", guest))}
+            self.devices = {
+                "entry": {"Authorization": f"Bearer {_token_serializer().dumps(entrance.device_uuid)}"},
+                "exit": {"Authorization": f"Bearer {_token_serializer().dumps(exit_scanner.device_uuid)}"},
+                "camera": {"Authorization": f"Bearer {_serializer().dumps(camera.device_uuid)}"},
+            }
+
+    def browser_login(self, role):
+        with self.client.session_transaction(base_url=self.origin) as session:
+            session.update(self.sessions[role])
+
+    def test_owner_can_edit_only_name_and_notes(self):
+        endpoint = self.private_day + "/private-details"
+        self.assertEqual(self.client.patch(endpoint, headers=self.headers["guest"], json={"name": "Guest edit"}).status_code, 404)
+        self.assertEqual(self.client.patch(endpoint, headers=self.headers["owner"],
+                                          json={"name": "Change this too", "driver_capacity": 10}).status_code, 400)
+        saved = self.client.patch(endpoint, headers=self.headers["owner"], json={
+            "name": " Owner track session ", "guest_notes": "Meet at the paddock.",
+        })
+        self.assertEqual(saved.json, {"name": "Owner track session", "guest_notes": "Meet at the paddock."})
+        guest = self.client.get(self.private_day, headers=self.headers["guest"]).json["event"]
+        self.assertFalse(guest["can_edit_private_day"])
+        self.assertEqual(guest["guest_notes"], "Meet at the paddock.")
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            booking = db.session.get(PrivateRentalBooking, self.booking_id)
+            self.assertEqual((event.event_date, event.event_start_time, event.driver_capacity, booking.amount_cents),
+                             (self.today + timedelta(days=1), time(9), 3, 15000))
+
+        self.browser_login("owner")
+        page = self.client.get(self.web_day, base_url=self.origin)
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Edit private day", page.data)
+        self.assertIn(b"Run history", page.data)
+        token = PageMarkup(page.get_data(as_text=True)).csrf_token
+        result = self.client.post(f"/user/events/{self.event_id}/private-details", base_url=self.origin,
+                                  headers={"Referer": self.origin + self.web_day},
+                                  data={"csrf_token": token, "name": "Web edit", "guest_notes": ""})
+        self.assertEqual(result.status_code, 302)
+        self.browser_login("guest")
+        page = self.client.get(self.web_day, base_url=self.origin)
+        self.assertIn(b"Web edit", page.data)
+        self.assertNotIn(b"Edit private day", page.data)
+
+    @patch("racetrack.camera_api.build_presigned_upload_url", return_value="https://storage.example.test/upload")
+    def test_rfid_and_camera_create_a_private_run_visible_to_attendees(self, _upload):
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            event.event_date = self.today
+            event.event_start_time, event.event_end_time = time.min, time.max
+            db.session.commit()
+        observed_at = datetime.utcnow()
+        for role in ("owner", "guest"):
+            self.assertEqual(self.client.get(self.private_day + "/live", headers=self.headers[role]).status_code, 200)
+        self.assertEqual(self.client.get(self.private_day + "/live", headers=self.headers["visitor"]).status_code, 403)
+        self.assertEqual(self.client.get(self.private_day + "/history", headers=self.headers["visitor"]).status_code, 403)
+        scan = "/api/v1/scanners/observations"
+        camera_path = "/api/v1/cameras"
+        entrance = self.client.post(scan, headers=self.devices["entry"], json={
+            "observations": [{"event_id": "private-entry", "epc": "123ABC", "observed_at": observed_at.isoformat() + "Z"}],
+        })
+        self.assertEqual(entrance.json["results"][0]["status"], "accepted")
+        heartbeat = self.client.post(camera_path + "/heartbeat", headers=self.devices["camera"], json={"camera_connected": True})
+        command = heartbeat.json["command"]
+        self.assertEqual(command["action"], "record")
+        run_id = command["run_id"]
+        live = self.client.get(self.private_day + "/live", headers=self.headers["guest"]).json["live"]
+        self.assertEqual((live["count"], live["active_run"]["id"]), (1, run_id))
+        self.assertIsNone(live["cars"][0]["scanner"])
+
+        exited = self.client.post(scan, headers=self.devices["exit"], json={
+            "observations": [{"event_id": "private-exit", "epc": "123ABC",
+                              "observed_at": (observed_at + timedelta(seconds=1)).isoformat() + "Z"}],
+        })
+        self.assertEqual(exited.json["results"][0]["status"], "accepted")
+        completed = self.client.post(camera_path + "/heartbeat", headers=self.devices["camera"], json={
+            "capture_since": observed_at.isoformat() + "Z",
+        })
+        self.assertEqual([run["id"] for run in completed.json["completed_runs"]], [run_id])
+        run_camera = f"{camera_path}/runs/{run_id}"
+        upload = self.client.post(run_camera + "/upload-request", headers=self.devices["camera"],
+                                  json={"source_key": "split-screen", "source_name": "Track cameras"})
+        object_key = upload.json["object_key"]
+        self.assertEqual(self.client.post(run_camera + "/upload-complete", headers=self.devices["camera"],
+                                          json={"source_key": "split-screen", "object_key": object_key}).status_code, 200)
+        with patch("racetrack.mobile_api._mobile_asset_url", return_value="https://storage.example.test/replay"):
+            history = self.client.get(self.private_day + "/history", headers=self.headers["owner"]).json["history"]
+        run = history["runs"][0]
+        self.assertEqual((run["id"], run["status"], run["videos"][0]["status"]), (run_id, "completed", "ready"))
+        self.assertEqual(run["videos"][0]["url"], "https://storage.example.test/replay")
+        self.assertEqual(self.client.post(f"/api/v1/mobile/driver/runs/{run_id}/share",
+                                          headers=self.headers["owner"]).json["error"], "private_run")
+        with self.app.app_context():
+            run = db.session.get(TrackRun, run_id)
+            db.session.add(SocialPost(user_id=run.participants[0].driver_id, event_id=run.event_id, track_run_id=run.id,
+                                      post_type="run_share", title="Old private share", body="Private footage"))
+            db.session.commit()
+        feed = self.client.get("/api/v1/mobile/driver/community", headers=self.headers["owner"])
+        self.assertNotIn(b"Old private share", feed.data)
+        self.browser_login("guest")
+        page = self.client.get(self.web_day, base_url=self.origin)
+        self.assertIn(b"Track cameras", page.data)
+        self.assertNotIn(b"Share to My feed", page.data)

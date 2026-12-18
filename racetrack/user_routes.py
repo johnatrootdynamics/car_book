@@ -93,11 +93,14 @@ from .services.rental_service import (
     private_rental_event_for_invite,
     private_rental_invite_url,
     rental_invite_open,
+    confirmed_private_rental,
     rental_month_context,
 )
 from .services.rental_invite_service import (
     find_private_rental_guests,
     hosted_private_rental,
+    private_rental_attendee,
+    update_private_day_details,
     private_rental_for_invited_driver,
     private_rental_guest_list,
     received_private_rental_invites,
@@ -106,7 +109,7 @@ from .services.rental_invite_service import (
 from .services.rental_calendar_service import (
     customer_rental_slots, lock_rental_track, refresh_rental_calendar, rental_day_is_unavailable, rental_today,
 )
-from .services.run_service import expire_stale_track_states
+from .services.run_service import expire_stale_track_states, visible_community_run_posts
 from .services.ticket_service import (
     code_qr_png,
     ensure_order_ticket_codes,
@@ -1555,6 +1558,25 @@ def private_rental_guests(event_id):
     )
 
 
+@user_bp.post("/events/<int:event_id>/private-details")
+@login_required
+def private_day_details_update(event_id):
+    guard = require_user()
+    if guard:
+        return guard
+    fields = {key: value for key, value in request.form.items() if key != "csrf_token"}
+    try:
+        update_private_day_details(event_id, current_user.id, fields)
+    except RentalInviteError as error:
+        db.session.rollback()
+        if error.status == 404:
+            return "Private day not found", 404
+        flash(str(error), "error")
+    else:
+        flash("Private day updated.", "success")
+    return redirect(url_for("user.event_hub", event_id=event_id, _anchor="private-day-details"))
+
+
 @user_bp.route("/events/<int:event_id>/private-checkin-qr.png")
 @login_required
 def private_rental_checkin_qr(event_id):
@@ -1564,6 +1586,8 @@ def private_rental_checkin_qr(event_id):
     registration = EventRegistration.query.join(Event).filter(
         Event.id == event_id, Event.event_type == "private", EventRegistration.user_id == current_user.id,
     ).first_or_404()
+    if not confirmed_private_rental(registration.event):
+        return "Private day not found", 404
     return Response(
         code_qr_png(ticket_verification_url(registration.checkin_code)),
         mimetype="image/png", headers={"Cache-Control": "private, no-store"},
@@ -1595,22 +1619,9 @@ def _event_detail_response(event_id):
         ):
             flash("Sign in to view that private event.", "error")
             return redirect(url_for("auth.user_login", next=url_for("user.event_detail", event_id=event.id)))
-        registration = EventRegistration.query.filter_by(
-            event_id=event.id,
-            user_id=current_user.id,
-        ).first()
-        if not registration and event.private_owner_user_id != current_user.id:
+        if not private_rental_attendee(event, current_user.id):
             return "Event not found", 404
-        booking = PrivateRentalBooking.query.filter_by(event_id=event.id, user_id=current_user.id).first()
-        return render_template(
-            "user/private_event_detail.html",
-            event=event,
-            registration=registration,
-            booking=booking,
-            can_manage_invites=bool(hosted_private_rental(event.id, current_user.id)),
-            invite_url=private_rental_invite_url(event, current_user.id),
-            money=_money,
-        )
+        return redirect(url_for("user.event_hub", event_id=event.id))
     if event.event_date < date.today():
         flash("Spectator tickets are no longer available for this event.", "error")
         return redirect(url_for("user.spectator_events"))
@@ -1641,7 +1652,7 @@ def _event_detail_response(event_id):
         else False
     )
     has_event_access = (
-        event.id in _attendee_event_ids(current_user.id) if is_driver_account else False
+        _attendee_can_view_event(event, current_user.id) if is_driver_account else False
     )
     cart = _get_or_create_spectator_cart()
     availability = _event_ticket_availability(event)
@@ -1789,6 +1800,9 @@ def event_hub(event_id):
             "slots": slots,
             "notice": schedule_notice,
         }
+    private_booking = (
+        confirmed_private_rental(event) if event.private_owner_user_id == current_user.id else None
+    )
     return render_template(
         "user/event_hub.html",
         event=event,
@@ -1796,7 +1810,10 @@ def event_hub(event_id):
         event_schedule_context=event_schedule_context,
         event_live_context=_attendee_live_context(event),
         invite_url=private_rental_invite_url(event, current_user.id) if event.event_type == "private" else None,
-        can_manage_invites=bool(event.event_type == "private" and hosted_private_rental(event.id, current_user.id)),
+        can_manage_invites=bool(private_booking),
+        can_edit_private_day=bool(private_booking and rental_invite_open(event)),
+        private_booking=private_booking,
+        money=_money,
         vehicle_change_allowed=bool(registration and not _vehicle_change_locked(event, registration)),
         driver_cars=(Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all() if registration else []),
         lineup_lanes=(EventLineupLane.query.filter_by(event_id=event.id).order_by(
@@ -2904,22 +2921,18 @@ def discover():
     )
 
 
-def _attendee_event_ids(user_id):
-    event_ids = {
-        row[0] for row in db.session.query(EventRegistration.event_id)
-        .join(Event, Event.id == EventRegistration.event_id)
-        .filter(EventRegistration.user_id == user_id, Event.event_type == "private").all()
-    }
-    event_ids.update(
-        row[0] for row in db.session.query(DriverTicketOrder.event_id)
-        .filter(DriverTicketOrder.user_id == user_id, DriverTicketOrder.payment_status == "paid").all()
+def _attendee_can_view_event(event, user_id):
+    if event.event_type == "private":
+        return private_rental_attendee(event, user_id)
+    return (
+        DriverTicketOrder.query.filter_by(event_id=event.id, user_id=user_id, payment_status="paid").first()
+        is not None
+        or SpectatorOrderItem.query.join(SpectatorOrder).filter(
+            SpectatorOrderItem.event_id == event.id,
+            SpectatorOrder.user_id == user_id,
+            SpectatorOrder.payment_status == "paid",
+        ).first() is not None
     )
-    event_ids.update(
-        row[0] for row in db.session.query(SpectatorOrderItem.event_id)
-        .join(SpectatorOrder, SpectatorOrder.id == SpectatorOrderItem.order_id)
-        .filter(SpectatorOrder.user_id == user_id, SpectatorOrder.payment_status == "paid").all()
-    )
-    return event_ids
 
 
 @user_bp.route("/live")
@@ -2932,9 +2945,8 @@ def attendee_live_events():
 
 
 def _attendee_event(event_id):
-    if event_id not in _attendee_event_ids(current_user.id):
-        return None
-    return Event.query.get(event_id)
+    event = db.session.get(Event, event_id)
+    return event if event and _attendee_can_view_event(event, current_user.id) else None
 
 
 def _attendee_run_signature(runs):
@@ -3091,6 +3103,8 @@ def attendee_run_share(event_id, run_id):
     event = _attendee_event(event_id)
     if not event:
         return "Event access requires a paid ticket.", 403
+    if event.event_type == "private":
+        return "Private day runs are available to registered attendees.", 403
     run = TrackRun.query.filter_by(
         id=run_id,
         event_id=event.id,
@@ -3289,7 +3303,7 @@ def community():
     ]
 
     visible_author_ids = circle_user_ids & circle_users.keys()
-    post_query = SocialPost.query.filter(SocialPost.user_id.in_(visible_author_ids))
+    post_query = SocialPost.query.filter(SocialPost.user_id.in_(visible_author_ids), visible_community_run_posts())
     before_id = request.args.get("before", type=int)
     if before_id is not None:
         boundary = post_query.filter(SocialPost.id == before_id).first()
@@ -3927,7 +3941,7 @@ def add_comment(post_id):
         return guard
     if current_user.community_suspended_at:
         return "Community access is restricted", 403
-    post = SocialPost.query.get_or_404(post_id)
+    post = SocialPost.query.filter(SocialPost.id == post_id, visible_community_run_posts()).first_or_404()
     if post.author.deleted_at or post.author.community_suspended_at:
         return "Post not found", 404
     if post.user_id != current_user.id:

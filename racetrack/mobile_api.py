@@ -119,7 +119,7 @@ from .services.ticket_service import (
     ticket_verification_url,
 )
 from .services.wallet_service import wallet_links_for_ticket
-from .services.run_service import expire_stale_track_states
+from .services.run_service import expire_stale_track_states, visible_community_run_posts
 from .services.rental_calendar_service import (
     RentalScheduleApprovalRequired, create_private_opening, customer_rental_slots, lock_rental_track,
     office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date, reopen_rental_dates,
@@ -149,6 +149,7 @@ from .services.rental_invite_service import (
     hosted_private_rental,
     private_rental_for_invited_driver,
     private_rental_guest_list,
+    update_private_day_details,
     received_private_rental_invites,
     send_private_rental_invitations,
 )
@@ -899,6 +900,7 @@ def _driver_run_payload(run, user_id, shared_run_ids=None):
             for video in run.videos
         ],
         "shared": run.id in (shared_run_ids or set()),
+        "can_share": not run.event or run.event.event_type != "private",
     }
 
 
@@ -1083,6 +1085,7 @@ def _community_post_visible_to(post, user):
     if (
         post.author.deleted_at
         or post.author.community_suspended_at
+        or (post.track_run and post.track_run.event and post.track_run.event.event_type == "private")
         or _community_users_blocked(user.id, post.user_id)
     ):
         return False
@@ -1828,6 +1831,8 @@ def driver_run_share(run_id):
     run = _driver_run_for_user(run_id, user.id)
     if not run:
         return _json_error("Run not found.", 404, "run_not_found")
+    if run.event and run.event.event_type == "private":
+        return _json_error("Private day runs are available to registered attendees.", 403, "private_run")
     existing = SocialPost.query.filter_by(user_id=user.id, track_run_id=run.id).first()
     if existing:
         return jsonify(
@@ -1928,12 +1933,13 @@ def driver_community():
     }
 
     post_user_ids = {user.id} if community_view == "mine" else accepted_ids | {user.id}
-    post_query = SocialPost.query.filter(SocialPost.user_id.in_(post_user_ids or {-1}))
+    post_query = SocialPost.query.filter(SocialPost.user_id.in_(post_user_ids or {-1}), visible_community_run_posts())
     share_query = SocialShare.query.join(
         SocialPost, SocialPost.id == SocialShare.post_id
     ).filter(
         SocialShare.user_id.in_(post_user_ids or {-1}),
         SocialPost.user_id.in_(post_user_ids or {-1}),
+        visible_community_run_posts(),
     )
     if community_view == "track":
         post_query = post_query.filter(SocialPost.post_type == "event_signup")
@@ -2095,7 +2101,7 @@ def driver_community():
     my_post_ids = {
         post_id
         for (post_id,) in db.session.query(SocialPost.id)
-        .filter(SocialPost.user_id == user.id)
+        .filter(SocialPost.user_id == user.id, visible_community_run_posts())
         .all()
     }
     activity = []
@@ -2986,18 +2992,35 @@ def driver_private_rental_guests(event_id):
     })
 
 
+@mobile_api_bp.patch("/driver/events/<int:event_id>/private-details")
+@mobile_login_required("user")
+def driver_private_day_details_update(event_id):
+    try:
+        event = update_private_day_details(event_id, g.mobile_user.id, request.get_json(silent=True))
+    except RentalInviteError as error:
+        db.session.rollback()
+        return _json_error(str(error), error.status, error.code)
+    return jsonify({"name": event.event_name, "guest_notes": event.private_guest_notes})
+
+
 @mobile_api_bp.get("/driver/events/<int:event_id>")
 @mobile_login_required("user")
 def driver_event(event_id):
+    from .user_routes import _attendee_can_view_event
+
     user = g.mobile_user
     event = db.get_or_404(Event, event_id)
     registration = EventRegistration.query.filter_by(event_id=event.id, user_id=user.id).first()
-    if event.event_type == "private" and event.private_owner_user_id != user.id and not registration:
+    can_view_live_track = _attendee_can_view_event(event, user.id)
+    if event.event_type == "private" and not can_view_live_track:
         return _json_error("That private event is not available to this account.", 403, "forbidden")
     result = _event_payload(event, include_availability=True)
+    result["can_view_live_track"] = can_view_live_track
     if event.event_type == "private":
         result["invite_url"] = private_rental_invite_url(event, user.id)
-        result["can_manage_guests"] = bool(hosted_private_rental(event.id, user.id))
+        result["can_manage_guests"] = event.private_owner_user_id == user.id
+        result["can_edit_private_day"] = result["can_manage_guests"] and rental_invite_open(event)
+        result["guest_notes"] = event.private_guest_notes
     result["registration"] = (
         {
             "checked_in_at": _iso(registration.checked_in_at),
@@ -3034,6 +3057,20 @@ def driver_event(event_id):
         for item in vendor_items
     ]
     return jsonify({"event": result})
+
+
+@mobile_api_bp.get("/driver/events/<int:event_id>/<any(live,history):view>")
+@mobile_login_required("user")
+def driver_event_runs(event_id, view):
+    from .user_routes import _attendee_can_view_event
+
+    event = db.get_or_404(Event, event_id)
+    if not _attendee_can_view_event(event, g.mobile_user.id):
+        return _json_error("This event is available to its attendees.", 403, "forbidden")
+    payload = _event_live_payload(event, attendee=True) if view == "live" else _event_history_payload(event, completed_only=True)
+    response = jsonify(payload)
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 
 def _registered_waiver_event(event_id, driver_id):
@@ -5552,18 +5589,24 @@ def _run_participant_payload(participant):
     }
 
 
-def _staff_live_payload(event):
+def _event_live_payload(event, *, attendee=False):
     expire_stale_track_states(event.track_id)
+    on_track = TrackCarStatus.query.filter_by(
+        track_id=event.track_id, event_id=event.id, is_on_track=True
+    )
+    if attendee:
+        on_track = on_track.filter_by(is_eligible=True)
     states = (
-        TrackCarStatus.query.filter_by(
-            track_id=event.track_id, event_id=event.id, is_on_track=True
-        )
+        on_track
         .order_by(TrackCarStatus.changed_at.asc())
         .all()
     )
+    active_run = TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id, status="active").order_by(
+        TrackRun.started_at.desc(), TrackRun.id.desc(),
+    ).first()
     completed_runs = (
         TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id, status="completed")
-        .order_by(TrackRun.ended_at.desc())
+        .order_by(TrackRun.ended_at.desc(), TrackRun.id.desc())
         .limit(12)
         .all()
     )
@@ -5571,6 +5614,7 @@ def _staff_live_payload(event):
         "event": _event_payload(event),
         "live": {
             "count": len(states),
+            "active_run": _event_run_payload(active_run) if active_run else None,
             "cars": [
                 {
                     "car_id": state.car_id,
@@ -5581,64 +5625,61 @@ def _staff_live_payload(event):
                     "driver_image_url": _mobile_asset_url(state.car.owner.profile_image_url),
                     "car_image_url": _mobile_asset_url(state.car.image_url),
                     "entered_at": _iso(state.changed_at),
-                    "scanner": state.last_scanner.name if state.last_scanner else None,
+                    "scanner": state.last_scanner.name if not attendee and state.last_scanner else None,
                     "eligible": bool(state.is_eligible),
-                    "eligibility_reason": state.eligibility_reason,
+                    "eligibility_reason": state.eligibility_reason if not attendee else None,
                 }
                 for state in states
             ],
             "runs": [
-                {
-                    "id": run.id,
-                    "started_at": _iso(run.started_at),
-                    "ended_at": _iso(run.ended_at),
-                    "participants": [
-                        _run_participant_payload(participant)
-                        for participant in run.participants
-                    ],
-                }
+                _event_run_payload(run, include_details=attendee)
                 for run in completed_runs
             ],
         },
     }
 
 
-def _staff_history_payload(event):
-    runs = (
-        TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id)
-        .order_by(TrackRun.started_at.desc())
-        .all()
-    )
+def _event_run_payload(run, *, include_details=False):
+    payload = {
+        "id": run.id,
+        "status": run.status,
+        "started_at": _iso(run.started_at),
+        "ended_at": _iso(run.ended_at),
+        "participants": [_run_participant_payload(participant) for participant in run.participants],
+    }
+    if include_details:
+        payload["votes"] = {
+            "up": sum(1 for vote in run.votes if vote.vote == 1),
+            "down": sum(1 for vote in run.votes if vote.vote == -1),
+        }
+        payload["videos"] = [
+            {
+                "id": video.id,
+                "name": video.source_name,
+                "source_key": video.source_key,
+                "status": video.status,
+                "url": _mobile_asset_url(video.object_key) if video.status == "ready" else None,
+            }
+            for video in run.videos
+        ]
+    return payload
+
+
+def _event_history_payload(event, *, completed_only=False):
+    query = TrackRun.query.options(
+        selectinload(TrackRun.participants).selectinload(TrackRunParticipant.driver),
+        selectinload(TrackRun.participants).selectinload(TrackRunParticipant.car),
+        selectinload(TrackRun.videos),
+        selectinload(TrackRun.votes),
+    ).filter_by(track_id=event.track_id, event_id=event.id)
+    if completed_only:
+        query = query.filter_by(status="completed")
+    runs = query.order_by(TrackRun.started_at.desc(), TrackRun.id.desc()).all()
     return {
         "event": _event_payload(event),
         "history": {
             "runs": [
-                {
-                    "id": run.id,
-                    "status": run.status,
-                    "started_at": _iso(run.started_at),
-                    "ended_at": _iso(run.ended_at),
-                    "participants": [
-                        _run_participant_payload(participant)
-                        for participant in run.participants
-                    ],
-                    "votes": {
-                        "up": sum(1 for vote in run.votes if vote.vote == 1),
-                        "down": sum(1 for vote in run.votes if vote.vote == -1),
-                    },
-                    "videos": [
-                        {
-                            "id": video.id,
-                            "name": video.source_name,
-                            "source_key": video.source_key,
-                            "status": video.status,
-                            "url": _mobile_asset_url(video.object_key)
-                            if video.status == "ready"
-                            else None,
-                        }
-                        for video in run.videos
-                    ],
-                }
+                _event_run_payload(run, include_details=True)
                 for run in runs
             ]
         },
@@ -5658,8 +5699,8 @@ def staff_event_operation(event_id, action):
         "participants": _staff_participants_payload,
         "schedule": _staff_schedule_payload,
         "lanes": _staff_lanes_payload,
-        "live": _staff_live_payload,
-        "history": _staff_history_payload,
+        "live": _event_live_payload,
+        "history": _event_history_payload,
         "analytics": _staff_analytics_payload,
     }
     payload = payloads.get(action)

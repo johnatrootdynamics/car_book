@@ -78,8 +78,10 @@ export default function RunDetailScreen() {
     </Card>
 
     {notice ? <View style={[styles.notice, run.shared ? styles.successNotice : styles.errorNotice]}><Text style={[styles.noticeText, { color: run.shared ? palette.green : palette.red }]}>{notice}</Text></View> : null}
-    <Button title={run.shared ? 'Shared to Social' : sharing ? 'Sharing…' : 'Share to Social'} disabled={run.shared || sharing} onPress={share} />
-    <Text style={styles.shareNote}>{run.shared ? 'This run is already visible on your feed.' : 'Share the event, track, drivers, and run time with your connections.'}</Text>
+    {run.can_share !== false ? <>
+      <Button title={run.shared ? 'Shared to Social' : sharing ? 'Sharing…' : 'Share to Social'} disabled={run.shared || sharing} onPress={share} />
+      <Text style={styles.shareNote}>{run.shared ? 'This run is already visible on your feed.' : 'Share the event, track, drivers, and run time with your connections.'}</Text>
+    </> : null}
   </Screen>;
 }
 

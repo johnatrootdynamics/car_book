@@ -433,6 +433,7 @@ class Event(db.Model):
     event_type = db.Column(db.String(20), nullable=False, default="public")
     run_voting_enabled = db.Column(db.Boolean, nullable=False, default=False)
     private_owner_user_id = db.Column(db.Integer, db.ForeignKey("users.id"), nullable=True)
+    private_guest_notes = db.Column(db.Text, nullable=True)
     driver_price_cents = db.Column(db.Integer, nullable=False, default=0)
     spectator_price_cents = db.Column(db.Integer, nullable=False, default=2500)
     vendor_price_cents = db.Column(db.Integer, nullable=False, default=10000)

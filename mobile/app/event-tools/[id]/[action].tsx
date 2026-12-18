@@ -50,7 +50,7 @@ type OperationData = {
   participants?: Participant[];
   schedule?: { start_time?: string | null; end_time?: string | null; classes: string[]; can_edit: boolean; slots: Slot[] };
   lanes?: Lane[];
-  live?: { count: number; cars: LiveCar[]; runs: Run[] };
+  live?: { count: number; cars: LiveCar[]; runs: Run[]; active_run?: Run | null };
   history?: { runs: Run[] };
   analytics?: { total_signups: number; checked_in: number; signup_trend: { day: string; count: number }[]; class_counts: { class_code: string; count: number }[] };
 };
@@ -68,7 +68,8 @@ const actionCopy: Record<Action, { eyebrow: string; title: string; subtitle: str
 export default function EventOperationScreen() {
   const params = useLocalSearchParams<{ id: string; action: string }>();
   const action = params.action as Action;
-  const { api } = useAuth();
+  const { account, api } = useAuth();
+  const attendeeView = account?.type === 'user' && (action === 'live' || action === 'history');
   const [data, setData] = useState<OperationData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -79,19 +80,25 @@ export default function EventOperationScreen() {
     if (!silent) setLoading(true);
     setError('');
     try {
-      const body = await api<OperationData>(`/staff/events/${params.id}/operations/${action}`);
+      const path = attendeeView ? `/driver/events/${params.id}/${action}` : `/staff/events/${params.id}/operations/${action}`;
+      const body = await api<OperationData>(path);
       setData(body);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : 'Unable to load this event tool.');
     } finally {
       if (!silent) setLoading(false);
     }
-  }, [action, api, params.id, validAction]);
+  }, [action, api, attendeeView, params.id, validAction]);
 
   useFocusEffect(useCallback(() => {
-    load();
+    let busy = true;
+    load().finally(() => { busy = false; });
     if (action !== 'live') return undefined;
-    const timer = setInterval(() => load(true), 2000);
+    const timer = setInterval(() => {
+      if (busy) return;
+      busy = true;
+      load(true).finally(() => { busy = false; });
+    }, 2000);
     return () => clearInterval(timer);
   }, [action, load]));
 
@@ -102,7 +109,7 @@ export default function EventOperationScreen() {
 
   return <Screen>
     <View style={styles.heading}>
-      <Text style={styles.eyebrow}>{copy.eyebrow.toUpperCase()}</Text>
+      <Text style={styles.eyebrow}>{attendeeView && action === 'live' ? 'LIVE TRACK' : copy.eyebrow.toUpperCase()}</Text>
       <Text style={styles.title}>{copy.title}</Text>
       <Text style={styles.eventName}>{data.event.name} · {eventDate(data.event.date)}</Text>
       <Text style={styles.subtitle}>{copy.subtitle}</Text>
@@ -360,12 +367,14 @@ function LanesPanel({ eventId, data, onData }: PanelProps) {
 
 function LivePanel({ data }: { data: OperationData }) {
   const live = data.live!;
+  const [video, setVideo] = useState<{ url: string; title: string } | null>(null);
   return <>
     <Card style={styles.liveCount}><Text style={styles.liveNumber}>{live.count}</Text><Text style={styles.liveLabel}>{live.count === 1 ? 'car on track' : 'cars on track'}</Text><View style={styles.liveDot} /></Card>
-    <SectionTitle title="On track now" />
+    <SectionTitle title="On track now" action={live.active_run ? <Text style={ui.body}>Run #{live.active_run.id} · Since {dateTimeLabel(live.active_run.started_at)}</Text> : undefined} />
     {live.cars.length ? live.cars.map(car => <Card key={car.car_id} style={[styles.liveCar, !car.eligible && styles.warningCard]}><Avatar label={car.driver} uri={car.driver_image_url} /><View style={{ flex: 1 }}><Text style={styles.personName}>{car.driver}</Text><Text style={ui.body}>{car.car.label}{car.car.color ? ` · ${car.car.color}` : ''}</Text><Text style={styles.personEmail}>Entered {dateTimeLabel(car.entered_at)}{car.scanner ? ` · ${car.scanner}` : ''}</Text>{!car.eligible ? <Text style={styles.warningText}>⚠ {car.eligibility_reason || 'Not eligible for track entry'}</Text> : null}</View></Card>) : <Empty title="Track is clear" detail="Activated cars appear here as soon as they enter." />}
     <SectionTitle title="Previous runs" />
-    {live.runs.length ? live.runs.map((run, index) => <RunCard key={run.id} run={run} number={live.runs.length - index} compact />) : <Empty title="No completed runs" detail="Completed sessions will appear here automatically." />}
+    {live.runs.length ? live.runs.map((run, index) => <RunCard key={run.id} run={run} number={live.runs.length - index} compact onVideo={(url, title) => setVideo({ url, title })} />) : <Empty title="No completed runs" detail="Completed sessions will appear here automatically." />}
+    {video ? <RunVideo url={video.url} title={video.title} onClose={() => setVideo(null)} /> : null}
   </>;
 }
 

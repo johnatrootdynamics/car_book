@@ -465,6 +465,9 @@ def create_app():
                 "ALTER TABLE events ADD COLUMN IF NOT EXISTS private_owner_user_id INT NULL"
             )
             conn.exec_driver_sql(
+                "ALTER TABLE events ADD COLUMN IF NOT EXISTS private_guest_notes TEXT NULL"
+            )
+            conn.exec_driver_sql(
                 "ALTER TABLE tracks ADD COLUMN IF NOT EXISTS spectator_payment_provider VARCHAR(50) NOT NULL DEFAULT 'stripe'"
             )
             conn.exec_driver_sql(
