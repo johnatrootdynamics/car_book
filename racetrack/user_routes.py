@@ -112,6 +112,8 @@ from .services.rental_invite_service import (
 from .services.rental_calendar_service import (
     customer_rental_slots, lock_rental_track, refresh_rental_calendar, rental_day_is_unavailable, rental_today,
 )
+from .services.event_access_service import event_access_for_driver
+from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states, visible_community_run_posts
 from .services.ticket_service import (
     code_qr_png,
@@ -1136,21 +1138,11 @@ def dashboard():
         current_user.static_qr_code = _generate_user_qr_code()
         db.session.commit()
     cars = Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all()
+    admission = event_access_for_driver(current_user.id, from_date=rental_today())
     events = (
         Event.query.join(EventRegistration, EventRegistration.event_id == Event.id)
-        .filter(
-            EventRegistration.user_id == current_user.id,
-            Event.event_date >= date.today(),
-            or_(
-                Event.event_type == "private",
-                db.session.query(DriverTicketOrder.id).filter(
-                    DriverTicketOrder.event_id == Event.id,
-                    DriverTicketOrder.user_id == current_user.id,
-                    DriverTicketOrder.payment_status == "paid",
-                ).exists(),
-            ),
-        )
-        .order_by(Event.event_date.asc())
+        .filter(EventRegistration.user_id == current_user.id, Event.id.in_(list(admission)))
+        .order_by(Event.event_date, Event.event_start_time, Event.id)
         .all()
     )
     from .waiver_routes import get_required_waiver_status
@@ -1653,89 +1645,62 @@ def inspection_qr_image():
     )
 
 
-def _event_detail_response(event_id):
-    event = Event.query.get_or_404(event_id)
-    if event.event_type == "private":
-        if (
-            not current_user.is_authenticated
-            or getattr(current_user, "account_type", None) != "user"
-        ):
-            flash("Sign in to view that private event.", "error")
-            return redirect(url_for("auth.user_login", next=url_for("user.event_detail", event_id=event.id)))
-        if not private_rental_attendee(event, current_user.id):
-            return "Event not found", 404
-        return redirect(url_for("user.event_hub", event_id=event.id))
-    if event.event_date < date.today():
-        flash("Spectator tickets are no longer available for this event.", "error")
-        return redirect(url_for("user.spectator_events"))
-    spectator_ticket_type = _get_or_create_default_ticket_type(event, "spectator")
-    is_vendor_account = (
-        current_user.is_authenticated
-        and getattr(current_user, "account_type", None) == "vendor"
-    )
-    vendor_ticket_type = (
-        _get_or_create_default_ticket_type(event, "vendor")
-        if is_vendor_account
-        else None
-    )
-    is_driver_account = (
-        current_user.is_authenticated
-        and getattr(current_user, "account_type", None) == "user"
-    )
+def _event_purchase_context(event, *, is_driver_account=False, is_vendor_account=False):
     driver_cars = (
-        Car.query.filter_by(user_id=current_user.id)
-        .order_by(Car.created_at.desc())
-        .all()
-        if is_driver_account
-        else []
+        Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all()
+        if is_driver_account else []
     )
-    has_driver_ticket = (
-        driver_already_has_ticket(event.id, current_user.id)
-        if is_driver_account
-        else False
-    )
-    has_event_access = (
-        _attendee_can_view_event(event, current_user.id) if is_driver_account else False
-    )
-    cart = _get_or_create_spectator_cart()
-    availability = _event_ticket_availability(event)
+    return {
+        "spectator_ticket_type": _get_or_create_default_ticket_type(event, "spectator"),
+        "vendor_ticket_type": _get_or_create_default_ticket_type(event, "vendor") if is_vendor_account else None,
+        "is_vendor_account": is_vendor_account,
+        "is_driver_account": is_driver_account,
+        "driver_cars": driver_cars,
+        "has_driver_ticket": is_driver_account and driver_already_has_ticket(event.id, current_user.id),
+        "availability": _event_ticket_availability(event),
+        "cart_count": _cart_item_count(_get_or_create_spectator_cart()),
+    }
+
+
+def _event_vendors(event):
     vendor_items = (
-        SpectatorOrderItem.query.join(
-            SpectatorOrder,
-            SpectatorOrder.id == SpectatorOrderItem.order_id,
-        )
+        SpectatorOrderItem.query.join(SpectatorOrder, SpectatorOrder.id == SpectatorOrderItem.order_id)
         .filter(
             SpectatorOrderItem.event_id == event.id,
             SpectatorOrderItem.ticket_category == "vendor",
             SpectatorOrder.vendor_id.isnot(None),
-        )
-        .order_by(SpectatorOrder.created_at.asc())
-        .all()
+        ).order_by(SpectatorOrder.created_at.asc()).all()
     )
-    onsite_vendors_by_id = {}
+    vendors = {}
     for item in vendor_items:
         order = item.order
         if order.vendor and payment_is_confirmed(
-            order.payment_status,
-            order.payment_method,
-            order.total_cents,
-            order.provider_transaction_id,
+            order.payment_status, order.payment_method, order.total_cents, order.provider_transaction_id,
         ):
-            onsite_vendors_by_id.setdefault(order.vendor.id, order.vendor)
+            vendors.setdefault(order.vendor.id, order.vendor)
+    return list(vendors.values())
+
+
+def _event_detail_response(event_id):
+    event = Event.query.get_or_404(event_id)
+    account_type = getattr(current_user, "account_type", None)
+    if event.event_type == "private" and account_type != "user":
+        flash("Sign in to view that private event.", "error")
+        return redirect(url_for("auth.user_login", next=url_for("user.event_detail", event_id=event.id)))
+    if account_type == "user" and _attendee_can_view_event(event, current_user.id):
+        return redirect(url_for("user.event_hub", event_id=event.id))
+    if event.event_type == "private":
+        return "Event not found", 404
+    if event.event_date < rental_today():
+        flash("Spectator tickets are no longer available for this event.", "error")
+        return redirect(url_for("user.spectator_events"))
     return render_template(
         "user/spectator_tickets.html",
         event=event,
-        spectator_ticket_type=spectator_ticket_type,
-        vendor_ticket_type=vendor_ticket_type,
-        is_vendor_account=is_vendor_account,
-        is_driver_account=is_driver_account,
-        driver_cars=driver_cars,
-        has_driver_ticket=has_driver_ticket,
-        has_event_access=has_event_access,
-        availability=availability,
+        has_event_access=False,
         money=_money,
-        cart_count=_cart_item_count(cart),
-        onsite_vendors=list(onsite_vendors_by_id.values()),
+        onsite_vendors=_event_vendors(event),
+        **_event_purchase_context(event, is_driver_account=account_type == "user", is_vendor_account=account_type == "vendor"),
     )
 
 
@@ -1784,13 +1749,16 @@ def event_hub(event_id):
     guard = require_user()
     if guard:
         return guard
-    event = _attendee_event(event_id)
-    if not event:
+    event = db.session.get(Event, event_id)
+    access = event_access_for_driver(current_user.id, event_id=event_id).get(event_id) if event else None
+    if not access:
         return "Event access requires a paid ticket.", 403
-    registration = EventRegistration.query.filter_by(
-        event_id=event.id,
-        user_id=current_user.id,
-    ).first()
+    is_past = event.event_date < rental_today()
+    can_buy_tickets = event.event_type == "public" and not is_past
+    registration = (
+        EventRegistration.query.filter_by(event_id=event.id, user_id=current_user.id).first()
+        if access.driver or access.private_role else None
+    )
     driver_event_status = None
     event_schedule_context = None
     if registration:
@@ -1846,6 +1814,11 @@ def event_hub(event_id):
     private_booking = (
         confirmed_private_rental(event) if event.private_owner_user_id == current_user.id else None
     )
+    purchase = _event_purchase_context(event, is_driver_account=True) if can_buy_tickets else {}
+    purchase.setdefault("driver_cars", (
+        Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all()
+        if registration and not can_buy_tickets else []
+    ))
     return render_template(
         "user/event_hub.html",
         event=event,
@@ -1858,10 +1831,34 @@ def event_hub(event_id):
         private_booking=private_booking,
         money=_money,
         vehicle_change_allowed=bool(registration and not _vehicle_change_locked(event, registration)),
-        driver_cars=(Car.query.filter_by(user_id=current_user.id).order_by(Car.created_at.desc()).all() if registration else []),
+        event_access=access,
+        has_event_access=True,
+        is_past=is_past,
+        can_buy_tickets=can_buy_tickets,
+        onsite_vendors=_event_vendors(event) if event.event_type == "public" else [],
+        ticket_wallets={
+            ticket.code: wallet_links_for_ticket(ticket.code) for ticket in access.tickets
+        } if not is_past and event.event_type == "public" else {},
         lineup_lanes=(EventLineupLane.query.filter_by(event_id=event.id).order_by(
             EventLineupLane.sort_order.asc(), EventLineupLane.id.asc()
         ).all() if registration else []),
+        **purchase,
+    )
+
+
+@user_bp.get("/events/<int:event_id>/tickets/<code>/qr.png")
+@login_required
+def event_ticket_qr(event_id, code):
+    guard = require_user()
+    if guard:
+        return guard
+    access = event_access_for_driver(current_user.id, event_id=event_id, from_date=rental_today()).get(event_id)
+    if not access or not any(ticket.code == code for ticket in access.tickets):
+        return "Ticket not found", 404
+    return Response(
+        code_qr_png(ticket_verification_url(code)),
+        mimetype="image/png",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 
@@ -1877,9 +1874,23 @@ def spectator_tickets(event_id):
 
 @user_bp.route("/spectator/events")
 def spectator_events():
+    today = rental_today()
+    is_driver = getattr(current_user, "account_type", None) == "user"
+    my_events = is_driver and request.args.get("view") == "mine"
+    admission = event_access_for_driver(current_user.id, from_date=None if my_events else today) if is_driver else {}
+    if my_events:
+        owned = Event.query.options(selectinload(Event.track)).filter(Event.id.in_(list(admission))).order_by(
+            Event.event_date, Event.event_start_time, Event.id,
+        ).all()
+        return render_template(
+            "user/my_events.html",
+            upcoming=[event for event in owned if event.event_date >= today],
+            past=[event for event in reversed(owned) if event.event_date < today],
+            admission=admission,
+        )
     q = (request.args.get("q") or "").strip()
     query = Event.query.join(Track, Track.id == Event.track_id).filter(
-        Event.event_date >= date.today(),
+        Event.event_date >= today,
         Event.event_type == "public",
     )
     if q:
@@ -1928,7 +1939,8 @@ def spectator_events():
         cart_count=_cart_item_count(cart),
         calendar=calendar,
         calendar_items_by_date=calendar_items_by_date,
-        today=date.today(),
+        today=today,
+        admission=admission,
     )
 
 
@@ -2965,17 +2977,7 @@ def discover():
 
 
 def _attendee_can_view_event(event, user_id):
-    if event.event_type == "private":
-        return private_rental_attendee(event, user_id)
-    return (
-        DriverTicketOrder.query.filter_by(event_id=event.id, user_id=user_id, payment_status="paid").first()
-        is not None
-        or SpectatorOrderItem.query.join(SpectatorOrder).filter(
-            SpectatorOrderItem.event_id == event.id,
-            SpectatorOrder.user_id == user_id,
-            SpectatorOrder.payment_status == "paid",
-        ).first() is not None
-    )
+    return event.id in event_access_for_driver(user_id, event_id=event.id)
 
 
 @user_bp.route("/live")
@@ -3945,7 +3947,7 @@ def driver_event_checkout_success(order_id):
     session.pop(f"driver_checkout_car_{driver_ticket_order.event_id}", None)
     if driver_ticket_order.payment_status != "paid":
         flash("Payment is processing. Your signup will unlock as soon as payment is confirmed.", "success")
-        return redirect(url_for("user.dashboard"))
+        return redirect(url_for("user.event_detail", event_id=driver_ticket_order.event_id))
 
     needs_waiver_action, created_waiver_id = _create_driver_post_purchase_steps(driver_ticket_order)
     db.session.commit()

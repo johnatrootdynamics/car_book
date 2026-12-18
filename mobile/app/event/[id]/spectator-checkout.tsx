@@ -126,9 +126,8 @@ export default function SpectatorCheckoutScreen() {
   if (loading && !data && !order) return <Loading />;
   if (order?.payment_status === 'paid') return <Screen>
     <Hero eyebrow="Payment confirmed" title={`${order.ticket_count} spectator ticket${order.ticket_count === 1 ? '' : 's'} ready`} subtitle="Each guest has a separate QR code for admission." />
-    <Card style={styles.successCard}><View style={styles.successIcon}><SymbolView name={{ ios: 'checkmark', android: 'checkmark', web: 'checkmark' } as any} tintColor="white" size={28} /></View><Text style={styles.successTitle}>Order {order.number}</Text><Text style={styles.centerCopy}>The tickets were emailed to you and are available one at a time in the Tickets tab.</Text></Card>
-    <Button title="View tickets for this event" onPress={() => router.replace({ pathname: '/(tabs)/tickets', params: { eventId: String(eventId) } })} />
-    <Button tone="secondary" title="Back to event" onPress={() => router.replace(`/event/${eventId}`)} />
+    <Card style={styles.successCard}><View style={styles.successIcon}><SymbolView name={{ ios: 'checkmark', android: 'checkmark', web: 'checkmark' } as any} tintColor="white" size={28} /></View><Text style={styles.successTitle}>Order {order.number}</Text><Text style={styles.centerCopy}>Your tickets are in this event and were also emailed to you.</Text></Card>
+    <Button title="Open event" onPress={() => router.dismissTo({ pathname: '/event/[id]', params: { id: String(eventId) } })} />
   </Screen>;
   if (!data) return <Screen><BackButton eventId={eventId} /><Empty title="Spectator checkout unavailable" detail={error || 'Try again in a moment.'} /><Button title="Try again" onPress={load} /></Screen>;
 

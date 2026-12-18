@@ -12,6 +12,7 @@ import { useAuth } from '@/providers/AuthProvider';
 const eventViews = [
   { id: 'public', label: 'Public events' },
   { id: 'private', label: 'Private days' },
+  { id: 'mine', label: 'My events' },
 ] as const;
 
 type EventView = typeof eventViews[number]['id'];
@@ -32,26 +33,28 @@ export default function EventsScreen() {
   const accountType = account?.type;
   const driver = accountType === 'user';
   const office = accountType === 'employee' && account?.role === 'office_staff';
+  const privateView = view === 'private';
+  const browsingRentals = driver && privateView;
 
   useFocusEffect(useCallback(() => {
-    if (accountType !== 'employee' && accountType !== 'user') return;
+    if (accountType !== 'employee' && !driver) return;
     let active = true;
     setEventError(false);
-    api<{ events: TrackEvent[] }>(accountType === 'employee' ? '/staff/events' : '/driver/events')
+    api<{ events: TrackEvent[] }>(accountType === 'employee' ? '/staff/events' : '/driver/events?include_past=1')
       .then(body => { if (active) setEvents(body.events); })
       .catch(() => { if (active) setEventError(true); });
     return () => { active = false; };
-  }, [accountType, api, refresh]));
+  }, [accountType, api, driver, refresh]));
 
   useFocusEffect(useCallback(() => {
-    if (!driver || view !== 'private') return;
+    if (!browsingRentals) return;
     let active = true;
     setRentalError(false);
     api<RentalAvailability>('/driver/events/private-rentals')
       .then(body => { if (active) setRentals(body.rentals); })
       .catch(() => { if (active) setRentalError(true); });
     return () => { active = false; };
-  }, [api, driver, refresh, view]));
+  }, [api, browsingRentals, refresh]));
 
   useFocusEffect(useCallback(() => {
     if (!driver) return;
@@ -65,11 +68,15 @@ export default function EventsScreen() {
 
   if (accountType !== 'employee' && !driver) return null;
 
-  const visibleEvents = events?.filter(event => event.type === view) ?? [];
-  const privateView = view === 'private';
+  const myEvents = view === 'mine';
+  const visibleEvents = events?.filter(event => myEvents
+    ? event.has_event_access
+    : event.type === view && !event.is_past) ?? [];
+  const upcoming = visibleEvents.filter(event => !event.is_past);
+  const past = visibleEvents.filter(event => event.is_past).reverse();
   const invitationCount = driver ? invitations.length : 0;
   const tabs = <View accessibilityRole="tablist" style={styles.tabs}>
-    {eventViews.map(option => <Pressable
+    {eventViews.filter(option => driver || option.id !== 'mine').map(option => <Pressable
       key={option.id}
       accessibilityRole="tab"
       accessibilityLabel={option.id === 'private' && invitationCount ? `${option.label}, ${invitationCount} pending invitations` : option.label}
@@ -98,7 +105,7 @@ export default function EventsScreen() {
       </Pressable>
     </View> : null}
 
-    {driver && privateView ? <>
+    {browsingRentals ? <>
       {invitations.length ? <View style={styles.section}>
         <SectionTitle title="Private day invitations" />
         <Card style={styles.list}>
@@ -120,40 +127,50 @@ export default function EventsScreen() {
         pathname: '/private-rentals', params: { trackId: track.id, trackName: track.name },
       })} />
         : <ActivityIndicator color={palette.accent} accessibilityLabel="Loading private days" />}
-    </> : null}
-
-    {eventError ? <View style={styles.section}>
+    </> : eventError ? <View style={styles.section}>
       <Empty title="Couldn’t load events" detail="Try again to refresh the schedule." />
       <Button title="Try again" tone="secondary" onPress={() => setRefresh(value => value + 1)} />
-    </View> : events ? visibleEvents.length ? <View style={styles.section}>
-      {driver && privateView ? <SectionTitle title="Your booked days" /> : null}
-      <Card style={styles.list}>
-        {visibleEvents.map((event, index) => <ScheduleRow
-          key={event.id}
-          date={event.date}
-          title={event.name}
-          details={[event.track.name, event.track.location].filter(Boolean).join(' · ')}
-          extra={event.start_time ? `${timeLabel(event.start_time)}${event.end_time ? `–${timeLabel(event.end_time)}` : ''}` : undefined}
-          price={driver && !privateView ? `Driver ${money(event.prices.driver)}` : undefined}
-          status={driver ? event.has_driver_ticket ? 'Booked' : event.availability?.driver?.sold_out ? 'Driver sold out' : undefined : undefined}
-          divided={index > 0}
-          onPress={() => router.push(`/event/${event.id}`)}
-        />)}
-      </Card>
-    </View> : !driver || !privateView ? <Empty
-      title={privateView ? 'No private days scheduled' : 'No public events scheduled'}
-      detail={privateView ? 'Booked private days will appear here.' : 'Upcoming public events will appear here.'}
-    /> : null : <ActivityIndicator color={palette.accent} accessibilityLabel="Loading events" />}
+    </View> : events ? visibleEvents.length ? <>
+      {upcoming.length ? <View style={styles.section}>
+        {myEvents ? <SectionTitle title="Upcoming" /> : null}
+        <EventList events={upcoming} driver={driver} />
+      </View> : null}
+      {past.length ? <View style={styles.section}>
+        <SectionTitle title="Past events" />
+        <EventList events={past} driver={driver} />
+      </View> : null}
+    </> : <Empty
+      title={myEvents ? 'No confirmed events yet' : privateView ? 'No private days scheduled' : 'No public events scheduled'}
+      detail={myEvents ? 'Your purchased tickets, private bookings, and accepted invitations will appear here.' : privateView ? 'Booked private days will appear here.' : 'Upcoming public events will appear here.'}
+    /> : <ActivityIndicator color={palette.accent} accessibilityLabel="Loading events" />}
   </Screen>;
 }
 
-function ScheduleRow({ date, title, details, extra, price, status, divided, onPress }: {
+function EventList({ events, driver }: { events: TrackEvent[]; driver: boolean }) {
+  return <Card style={styles.list}>
+    {events.map((event, index) => <ScheduleRow
+      key={event.id}
+      date={event.date}
+      title={event.name}
+      details={[event.track.name, event.track.location].filter(Boolean).join(' · ')}
+      extra={event.start_time ? `${timeLabel(event.start_time)}${event.end_time ? `–${timeLabel(event.end_time)}` : ''}` : undefined}
+      price={driver && !event.has_event_access ? `Driver ${money(event.prices.driver)}` : undefined}
+      status={driver ? event.ticket_status : undefined}
+      owned={event.has_event_access}
+      divided={index > 0}
+      onPress={() => router.push(`/event/${event.id}`)}
+    />)}
+  </Card>;
+}
+
+function ScheduleRow({ date, title, details, extra, price, status, owned, divided, onPress }: {
   date: string;
   title: string;
   details: string;
   extra?: string;
   price?: string;
   status?: string;
+  owned?: boolean;
   divided: boolean;
   onPress: () => void;
 }) {
@@ -173,7 +190,7 @@ function ScheduleRow({ date, title, details, extra, price, status, divided, onPr
       {extra ? <Text style={styles.meta}>{extra}</Text> : null}
       {price || status ? <View style={styles.rowFooter}>
         {price ? <Text style={styles.price}>{price}</Text> : null}
-        {status ? <Text style={[styles.status, status === 'Booked' && styles.booked]}>{status}</Text> : null}
+        {status ? <Text style={[styles.status, owned && styles.booked]}>{status}</Text> : null}
       </View> : null}
     </View>
     <Text style={styles.arrow} accessible={false}>›</Text>
@@ -202,8 +219,8 @@ const styles = StyleSheet.create({
   meta: { color: palette.muted, fontSize: 12 },
   rowFooter: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: 8, rowGap: 2, marginTop: 2 },
   price: { color: palette.ink, fontSize: 12, fontWeight: '800' },
-  status: { color: palette.accent, fontSize: 12, fontWeight: '800' },
-  booked: { color: palette.green },
+  status: { color: palette.muted, fontSize: 12, fontWeight: '800' },
+  booked: { color: palette.green, backgroundColor: palette.greenSoft, paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7 },
   arrow: { color: palette.accent, fontSize: 25 },
   pressed: { opacity: .65 },
 });

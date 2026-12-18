@@ -30,7 +30,7 @@
             {% for item in day_items %}
               {% if item.kind == 'event' %}{% set event = item.event %}
                 <a class="unified-calendar-item {{ 'is-booked' if event.event_type == 'private' else 'is-public' }}" href="{{ url_for('employee.event_detail', event_id=event.id) if calendar_audience == 'employee' else url_for('user.event_detail', event_id=event.id) }}">
-                  <strong>{% if event.event_start_time %}{{ event.event_start_time.strftime('%-I:%M %p') }}{% else %}All day{% endif %}</strong><small>{{ event.event_name }}</small>
+                  <strong>{% if event.event_start_time %}{{ event.event_start_time.strftime('%-I:%M %p') }}{% else %}All day{% endif %}</strong><small>{% if calendar_audience == 'driver' and admission is defined and event.id in admission %}<i class="bi bi-check-circle-fill calendar-owned-event" role="img" aria-label="{{ admission[event.id].label }}"></i> {% endif %}{{ event.event_name }}</small>
                 </a>
               {% else %}{% set slot = item.slot %}{% set booking = item.booking %}
                 {% if calendar_audience == 'employee' %}

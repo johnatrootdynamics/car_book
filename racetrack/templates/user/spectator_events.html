@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block page_styles %}{% if is_user %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261213') }}">{% endif %}{% endblock %}
+{% block page_styles %}{% if is_user %}<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261218') }}"><link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218') }}">{% endif %}{% endblock %}
 {% block content %}
 <div class="spectator-shop-page">
   {% if is_user %}{% include 'user/_event_views.html' %}{% endif %}
@@ -27,6 +27,7 @@
   {% if events %}
     <div class="spectator-event-list">
       {% for event in events %}
+      {% set ownership = admission.get(event.id) %}
       <article class="spectator-event-row">
         <time class="spectator-event-date" datetime="{{ event.event_date.isoformat() }}">
           <span>{{ event.event_date.strftime('%b') }}</span>
@@ -37,14 +38,15 @@
           <h3><a class="spectator-event-title-link" href="{{ url_for('user.event_detail', event_id=event.id) }}">{{ event.event_name }}</a></h3>
           <p>{{ event.track.name }}</p>
           <span><i class="bi bi-geo-alt" aria-hidden="true"></i> {{ event.track.city }}, {{ event.track.state }}</span>
+          {% if is_user %}<span class="event-access-status {{ 'is-owned' if ownership else '' }}">{% if ownership %}<i class="bi bi-check-circle-fill" aria-hidden="true"></i>{% endif %}{{ ownership.label if ownership else 'No tickets yet' }}</span>{% endif %}
         </div>
         <div class="spectator-event-purchase">
           {% if not is_vendor %}
-          <div class="spectator-event-price ticket-price-pair">
+          {% if not ownership %}<div class="spectator-event-price ticket-price-pair">
             <span><strong>{{ money(event.driver_price_cents) }}</strong> Driver</span>
             <span><strong>{{ money(event.spectator_price_cents) }}</strong> Spectator</span>
-          </div>
-          <a class="btn" href="{{ url_for('user.event_detail', event_id=event.id) }}">Choose tickets</a>
+          </div>{% endif %}
+          <a class="btn {{ 'btn-secondary' if ownership else '' }}" href="{{ url_for('user.event_detail', event_id=event.id) }}">Open event</a>
           {% else %}
           {% set event_ticket_types = ticket_types_by_event.get(event.id, {}) %}
           {% set ticket_type = event_ticket_types.get('vendor') %}

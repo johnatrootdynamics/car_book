@@ -13,7 +13,7 @@ from racetrack.employee_routes import employee_bp
 from racetrack.mobile_api import _access_token, mobile_api_bp
 from racetrack.models import (
     Car, DriverTicketOrder, DriverWaiver, Employee, Event, EventRegistration, Inspection,
-    Track, TrackWaiverTemplate, User, db,
+    SpectatorOrder, SpectatorOrderItem, Track, TrackWaiverTemplate, User, db,
 )
 from racetrack.scanner_api import _driver_eligibility
 from racetrack.security import credential_fingerprint
@@ -131,6 +131,79 @@ class EventWaiverReplacementTest(unittest.TestCase):
     def browser_post(self, path, token, **data):
         return self.client.post(path, base_url=self.origin, data={"csrf_token": token, **data},
                                 headers={"Referer": self.origin + path})
+
+    def test_event_tickets_follow_confirmed_admission_in_app_and_web(self):
+        with self.app.app_context():
+            db.session.get(Event, self.event_id).event_date = rental_today()
+            for index, (event_id, status, transaction) in enumerate([
+                (self.event_id, "paid", "capture-first"),
+                (self.event_id, "paid", "capture-second"),
+                (self.event_id, "pending", None),
+                (self.other_event_id, "paid", None),
+            ]):
+                order = SpectatorOrder(
+                    user_id=self.driver_id, order_number=f"EVENT-ACCESS-{index}",
+                    payment_method="paypal", payment_status=status, total_cents=1200,
+                    provider_transaction_id=transaction,
+                )
+                db.session.add(order)
+                db.session.flush()
+                db.session.add(SpectatorOrderItem(
+                    order_id=order.id, event_id=event_id, ticket_type_name="General admission",
+                    unit_price_cents=1200, line_total_cents=1200, qr_code=f"TKT-EVENT-ACCESS-{index}",
+                ))
+            db.session.commit()
+
+        headers = self.headers["driver"]
+        path = f"/user/events/{self.event_id}"
+        events = self.client.get(f"{self.api}/driver/events?include_past=1", headers=headers).json["events"]
+        listing = {row["id"]: row for row in events}
+        self.assertEqual(listing[self.event_id]["ticket_status"], "Driver + spectator tickets")
+        self.assertEqual(listing[self.other_event_id]["ticket_status"], "No tickets yet")
+        event = self.client.get(f"{self.api}/driver/events/{self.event_id}", headers=headers).json["event"]
+        self.assertEqual({ticket["code"] for ticket in event["tickets"]}, {
+            "DRT-WAIVER-OLD", "TKT-EVENT-ACCESS-0", "TKT-EVENT-ACCESS-1",
+        })
+
+        self.browser_login("driver")
+        listing = self.client.get("/user/spectator/events", base_url=self.origin).get_data(as_text=True)
+        self.assertIn("Driver + spectator tickets", listing)
+        self.assertIn("No tickets yet", listing)
+        self.assertNotIn("driver-sidebar-account", listing)
+        self.assertIn("side-notifications", listing)
+        response = self.client.get(path, base_url=self.origin, follow_redirects=True)
+        page = response.get_data(as_text=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('id="event-tickets"', page)
+        self.assertIn('id="buy-tickets"', page)
+        self.assertIn("TKT-EVENT-ACCESS-0", page)
+        self.assertNotIn("TKT-EVENT-ACCESS-2", page)
+        self.assertEqual(self.client.get(path + "/tickets/TKT-EVENT-ACCESS-1/qr.png", base_url=self.origin).mimetype, "image/png")
+        self.assertEqual(self.client.get(path + "/tickets/DRT-WAIVER-CHECKED-IN/qr.png", base_url=self.origin).status_code, 404)
+        unrelated_path = f"/user/events/{self.other_event_id}/tickets/TKT-EVENT-ACCESS-1/qr.png"
+        self.assertEqual(self.client.get(unrelated_path, base_url=self.origin).status_code, 404)
+
+        self.assertEqual(self.replace(self.new_template).status_code, 200)
+        home = self.client.get(f"{self.api}/driver/dashboard", headers=headers).json
+        self.assertEqual(home["waiver_alert"]["id"], self.event_id)
+        self.assertTrue(home["inspection_qr"])
+        dashboard = self.client.get("/user/dashboard", base_url=self.origin).get_data(as_text=True)
+        self.assertIn("is-waiver-missing", dashboard)
+        self.assertIn("Waiver missing", dashboard)
+        self.assertIn('data-qr-dialog="Inspection QR code"', dashboard)
+        self.assertNotIn("Show inspection QR", dashboard)
+
+        with self.app.app_context():
+            db.session.get(Event, self.event_id).event_date = rental_today() - timedelta(days=1)
+            db.session.commit()
+        past_event = self.client.get(f"{self.api}/driver/events/{self.event_id}", headers=headers).json["event"]
+        self.assertTrue(past_event["is_past"])
+        self.assertEqual(len(past_event["tickets"]), 3)
+        self.assertTrue(all(ticket["qr_value"] is None and ticket["code"] is None for ticket in past_event["tickets"]))
+        my_events = self.client.get("/user/spectator/events?view=mine", base_url=self.origin).get_data(as_text=True)
+        self.assertIn("Past events", my_events)
+        self.assertIn("Waiver replacement test", my_events)
+        self.assertNotIn("Separate track day", my_events)
 
     def test_replacement_requires_office_access_same_track_confirmation_and_current_revision(self):
         self.assertEqual(self.replace(self.new_template, role="staff").status_code, 403)

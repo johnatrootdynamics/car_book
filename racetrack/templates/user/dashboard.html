@@ -1,17 +1,17 @@
 {% extends "base.html" %}
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218') }}">
+<script src="{{ url_for('static', filename='event-qr.js', v='20261218') }}" defer></script>
+{% endblock %}
 {% block content %}
 <div class="driver-dashboard driver-dashboard-simple">
   <header class="driver-dashboard-header">
     <div class="driver-dashboard-intro">
       <h2>Welcome back, {{ current_user.first_name }}</h2>
     </div>
-    <details class="driver-dashboard-qr-toggle">
-      <summary><i class="bi bi-qr-code" aria-hidden="true"></i> Show inspection QR</summary>
-      <div class="driver-dashboard-hero-qr" aria-label="Your inspection QR code">
-      <div class="driver-hero-qr-image"><img src="{{ url_for('user.inspection_qr_image') }}" alt="Driver inspection QR code"></div>
-      <div><strong>Inspection QR</strong><small>Show at check-in or tech inspection</small></div>
-      </div>
-    </details>
+    <a class="event-qr-icon" href="{{ url_for('user.inspection_qr_image') }}" aria-label="Inspection QR code" title="Inspection QR code" data-qr-dialog="Inspection QR code">
+      <i class="bi bi-qr-code" aria-hidden="true"></i>
+    </a>
   </header>
 
   <div class="driver-dashboard-primary-grid">
@@ -31,7 +31,7 @@
         {% set next_checked_in = next_progress.get('checked_in') %}
         {% set next_inspection = next_progress.get('inspection') %}
         {% set next_ready = next_waiver_ready and next_checked_in and next_inspection and next_inspection.passed %}
-        <article class="driver-featured-event">
+        <article class="driver-featured-event{{ ' is-waiver-missing' if not next_waiver_ready else '' }}">
           <a class="driver-featured-event-link" href="{{ url_for('user.event_hub', event_id=next_event.id) }}"><span class="sr-only">Open {{ next_event.event_name }}</span></a>
           <div class="driver-featured-date"><span>{{ next_event.event_date.strftime('%b') }}</span><strong>{{ next_event.event_date.strftime('%-d') }}</strong><small>{{ next_event.event_date.strftime('%a') }}</small></div>
           <div class="driver-featured-event-copy">
@@ -39,14 +39,14 @@
             <h4>{{ next_event.event_name }}</h4>
             <div class="driver-event-chips">
               <span class="driver-class-pill driver-class-{{ next_class }}">Class {{ next_class }}</span>
-              <span class="driver-readiness {% if next_ready %}is-ready{% else %}needs-action{% endif %}"><i class="bi {% if next_ready %}bi-check-circle{% else %}bi-exclamation-circle{% endif %}" aria-hidden="true"></i> {% if next_ready %}Ready to drive{% elif not next_waiver_ready %}Waiver needed{% elif not next_checked_in %}Check-in needed{% else %}Inspection needed{% endif %}</span>
+              <span class="driver-readiness {% if next_ready %}is-ready{% elif not next_waiver_ready %}waiver-missing{% else %}needs-action{% endif %}"><i class="bi {% if next_ready %}bi-check-circle{% else %}bi-exclamation-circle{% endif %}" aria-hidden="true"></i> {% if next_ready %}Ready to drive{% elif not next_waiver_ready %}Waiver missing{% elif not next_checked_in %}Check-in needed{% else %}Inspection needed{% endif %}</span>
               {% if slot_time_by_event.get(next_event.id) %}<span><i class="bi bi-clock" aria-hidden="true"></i> {{ slot_time_by_event.get(next_event.id) }}</span>{% endif %}
             </div>
             {% if slot_notice_by_event.get(next_event.id) %}<p class="driver-event-notice"><i class="bi bi-megaphone" aria-hidden="true"></i> {{ slot_notice_by_event.get(next_event.id) }}</p>{% endif %}
 
             <div class="driver-featured-actions">
               <a class="btn btn-sm" href="{{ url_for('user.event_hub', event_id=next_event.id) }}">Open event <i class="bi bi-arrow-right" aria-hidden="true"></i></a>
-              {% if not next_waiver_ready and next_waiver and next_waiver.boldsign_document_id %}<a class="btn btn-secondary btn-sm" href="{{ url_for('waiver.driver_sign_waiver', driver_waiver_id=next_waiver.id) }}"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Complete waiver</a>{% elif not next_waiver_ready and next_waiver %}<form class="driver-waiver-action-form" method="post" action="{{ url_for('waiver.send_driver_waiver', waiver_template_id=next_waiver.waiver_template_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="event_id" value="{{ next_event.id }}"><button class="btn btn-secondary btn-sm" type="submit"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Complete waiver</button></form>{% elif not next_waiver_ready %}<a class="btn btn-secondary btn-sm" href="{{ url_for('waiver.driver_waivers') }}"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Complete waiver</a>{% endif %}
+              {% if not next_waiver_ready and next_waiver and next_waiver.boldsign_document_id %}<a class="btn btn-danger waiver-action btn-sm" href="{{ url_for('waiver.driver_sign_waiver', driver_waiver_id=next_waiver.id) }}"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Complete waiver</a>{% elif not next_waiver_ready and next_waiver %}<form class="driver-waiver-action-form" method="post" action="{{ url_for('waiver.send_driver_waiver', waiver_template_id=next_waiver.waiver_template_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="event_id" value="{{ next_event.id }}"><button class="btn btn-danger waiver-action btn-sm" type="submit"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Complete waiver</button></form>{% elif not next_waiver_ready %}<a class="btn btn-danger waiver-action btn-sm" href="{{ url_for('user.event_hub', event_id=next_event.id, _anchor='event-status') }}"><i class="bi bi-file-earmark-text" aria-hidden="true"></i> Complete waiver</a>{% endif %}
               <details class="driver-registration-menu">
                 <summary aria-label="Registration options"><i class="bi bi-three-dots" aria-hidden="true"></i></summary>
                 <form method="post" action="{{ url_for('user.cancel_signup', event_id=next_event.id) }}" onsubmit="return confirm('Cancel your registration for this event?')">
@@ -69,7 +69,7 @@
                 <a href="{{ url_for('user.event_hub', event_id=event.id) }}">
                   <span class="driver-registered-date">{{ event.event_date.strftime('%b %-d') }}</span>
                   <span><strong>{{ event.event_name }}</strong><small>{{ event.track.name }}</small></span>
-                  <span class="driver-registered-status {% if is_ready %}is-ready{% else %}needs-action{% endif %}">{% if is_ready %}Ready{% else %}Action needed{% endif %}</span>
+                  <span class="driver-registered-status {% if is_ready %}is-ready{% else %}waiver-missing{% endif %}">{% if is_ready %}Ready{% else %}Waiver missing{% endif %}</span>
                   <i class="bi bi-chevron-right" aria-hidden="true"></i>
                 </a>
                 <details class="driver-registration-menu">
@@ -88,7 +88,7 @@
         <div class="driver-dashboard-empty">
           <span><i class="bi bi-calendar2-plus" aria-hidden="true"></i></span>
           <div><strong>No upcoming events</strong><p>Find an upcoming event and reserve your driver ticket.</p></div>
-          <a class="btn btn-secondary btn-sm" href="{{ url_for('user.discover') }}">Discover events</a>
+          <a class="btn btn-secondary btn-sm" href="{{ url_for('user.spectator_events') }}">Browse events</a>
         </div>
       {% endif %}
     </section>
@@ -118,4 +118,5 @@
     </aside>
   </div>
 </div>
+{% include 'user/_event_qr_dialog.html' %}
 {% endblock %}

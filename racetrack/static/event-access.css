@@ -1,0 +1,84 @@
+.event-access-status {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  width: fit-content;
+  padding: .22rem .55rem;
+  border: 1px solid var(--ui-border);
+  border-radius: 999px;
+  color: var(--ui-muted);
+  font-size: .75rem;
+  font-weight: 750;
+}
+.event-access-status.is-owned,
+.calendar-owned-event {
+  color: var(--brand-success);
+}
+.event-access-status.is-owned {
+  border-color: var(--brand-success-border);
+  background: var(--brand-success-soft);
+}
+.event-owned-heading .event-access-status { margin-bottom: .25rem; }
+.event-owned-list + .event-owned-list { margin-top: 24px; }
+.ui-system .owned-event-link .spectator-event-info h3 { color: var(--ui-text); }
+.event-pass-list { margin: 0; padding: 0; list-style: none; }
+.event-pass-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .55rem .75rem;
+  min-height: 56px;
+  padding: .55rem 0;
+}
+.event-pass-row + .event-pass-row { border-top: 1px solid var(--ui-border); }
+.event-pass-row > div:first-child { flex: 1 1 8rem; }
+.event-pass-row small { display: block; color: var(--ui-muted); }
+.event-pass-wallet { display: flex; flex-wrap: wrap; gap: .45rem .75rem; font-size: .82rem; font-weight: 700; }
+.ui-system .event-qr-icon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  border: 1px solid var(--ui-border);
+  border-radius: 9px;
+  background: var(--ui-surface);
+  color: var(--brand-accent);
+  font-size: 1.15rem;
+}
+.ui-system .event-qr-icon:hover { background: var(--ui-surface-blue); }
+.driver-dashboard-header > .event-qr-icon { margin-inline-start: auto; }
+.event-qr-dialog {
+  max-width: calc(100vw - 28px);
+  width: 330px;
+  padding: 16px;
+  border: 1px solid var(--ui-border);
+  border-radius: 14px;
+  background: var(--ui-surface);
+  color: var(--ui-text);
+}
+.event-qr-dialog::backdrop { background: rgb(3 8 17 / .76); }
+.event-qr-dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.event-qr-dialog-head h2 { margin: 0; font-size: 1.1rem; }
+.event-qr-dialog img { display: block; width: 100%; aspect-ratio: 1; border-radius: 8px; background: #fff; }
+.driver-dashboard.driver-dashboard-simple .driver-featured-event.is-waiver-missing {
+  padding: 14px;
+  border: 1px solid var(--brand-danger-border);
+  border-inline-start: 4px solid var(--brand-danger);
+  border-radius: 12px;
+  background: var(--brand-danger-soft);
+}
+.driver-dashboard .driver-event-chips .waiver-missing,
+.driver-dashboard .driver-registered-status.waiver-missing { color: var(--brand-danger); }
+.ui-system .driver-dashboard .waiver-action {
+  border-color: var(--brand-danger-border);
+  background: #b42318;
+  color: #fff;
+}
+.ui-system .driver-dashboard .waiver-action:hover { background: #912018; color: #fff; }
+.spectator-event-info > .event-access-status { margin-top: 7px; }
+@media (max-width: 700px) {
+  .driver-dashboard-simple .driver-dashboard-header { flex-direction: row; align-items: center; gap: 8px; }
+  .driver-dashboard-header > .driver-dashboard-intro { flex: 1; min-width: 0; }
+}

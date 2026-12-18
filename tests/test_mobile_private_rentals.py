@@ -364,9 +364,12 @@ class MobilePrivateRentalsTest(unittest.TestCase):
 
         invited_event = self.client.get(event_route, headers=self.other_headers).json["event"]
         self.assertIsNone(invited_event["invite_url"])
+        self.assertEqual(invited_event["ticket_status"], "Guest spot confirmed")
+        self.assertEqual([ticket["ticket_type"] for ticket in invited_event["tickets"]], ["Private day entry"])
         code = invited_event["registration"]["ticket_code"]
         host_event = self.client.get(event_route, headers=self.driver_headers).json["event"]
         self.assertEqual(host_event["invite_url"], booking["invite_url"])
+        self.assertEqual(host_event["ticket_status"], "Private day booked")
         self.assertNotEqual(code, host_event["registration"]["ticket_code"])
         events = self.client.get(self.route, headers=self.other_headers).json["events"]
         self.assertIn(event_id, [event["id"] for event in events])

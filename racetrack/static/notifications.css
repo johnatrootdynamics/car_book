@@ -1,9 +1,15 @@
-.driver-sidebar-account { display: flex; align-items: center; min-width: 0; gap: 8px; }
-.driver-sidebar-account > .sidebar-profile-card { flex: 1; min-width: 0; margin: 0; }
-.notification-bell { position: relative; display: grid; place-items: center; flex: 0 0 44px; height: 44px; border: 1px solid var(--ui-border); border-radius: 10px; color: var(--ui-text); background: var(--ui-surface); font-size: 1.1rem; }
-.notification-bell:hover, .notification-bell[aria-current="page"] { color: var(--brand-accent); background: var(--ui-surface-blue); }
-.notification-bell span { position: absolute; top: -5px; right: -4px; min-width: 18px; padding: 2px 4px; border: 1px solid var(--ui-canvas); border-radius: 99px; background: var(--brand-accent); color: var(--ui-canvas); text-align: center; font-size: .68rem; font-weight: 800; line-height: 1.15; }
-.notification-bell span[hidden] { display: none; }
+.side-notification-count {
+  margin-inline-start: auto;
+  min-width: 1.35rem;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: var(--brand-accent);
+  color: var(--ui-canvas);
+  font-size: .68rem;
+  font-weight: 800;
+  text-align: center;
+}
+.side-notification-count[hidden] { display: none; }
 .notifications-page { width: min(720px, 100%); margin-inline: auto; }
 .notifications-page .page-header { margin-bottom: 12px; }
 .notification-list { display: grid; padding: 0; overflow: hidden; list-style: none; }
@@ -16,10 +22,6 @@
 .notification-item form { display: flex; align-items: center; gap: 8px; }
 .notification-new { color: var(--brand-accent); font-size: .75rem; font-weight: 800; }
 .notification-empty p { margin: 5px 0 0; }
-@media (max-width: 960px) {
-  .driver-sidebar-account > .sidebar-profile-card { min-height: 44px; padding: 4px 7px; gap: 6px; }
-  .driver-sidebar-account .sidebar-profile-card .sidebar-profile-chevron { display: none; }
-}
 @media (max-width: 520px) {
   .notification-item { grid-template-columns: 38px minmax(0, 1fr); }
   .notification-item form { grid-column: 2; justify-content: flex-start; }

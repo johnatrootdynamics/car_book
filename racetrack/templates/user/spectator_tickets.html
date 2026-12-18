@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% block page_styles %}<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218') }}">{% endblock %}
 {% block content %}
 <div class="spectator-detail-page">
   <nav class="spectator-detail-nav" aria-label="Ticket shop navigation">
@@ -28,87 +29,9 @@
       </div>
     </div>
 
-    <div class="ticket-purchase-options {% if has_driver_ticket %}has-driver-ticket{% endif %}">
-      <div class="ticket-choice-intro"><span>{{ 'Additional admission' if has_event_access else 'Choose admission' }}</span><strong>{{ 'Need another ticket?' if has_event_access else 'How are you attending?' }}</strong><p>{{ 'Spectator tickets remain available for this event.' if has_event_access else 'Select a driver entry or spectator ticket below.' }}</p></div>
-      {% if has_event_access %}
-        <div class="ticket-owned-banner"><span><i class="bi bi-check-circle-fill" aria-hidden="true"></i><span><strong>You already have event access</strong><small>{{ 'Your driver ticket and event workspace are ready.' if has_driver_ticket else 'An admission ticket is already connected to your account.' }}</small></span></span><a href="{{ url_for('user.event_hub', event_id=event.id) }}">Open my event <i class="bi bi-arrow-right" aria-hidden="true"></i></a></div>
-      {% endif %}
-      {% if not is_vendor_account and not has_driver_ticket %}
-        {% set driver_availability = availability.get('driver') %}
-        <aside class="spectator-purchase-card driver-purchase-card">
-          <div class="spectator-purchase-heading">
-            <div><span>Driver admission</span><strong>{{ money(event.driver_price_cents) }}</strong></div>
-            <i class="bi bi-car-front-fill" aria-hidden="true"></i>
-          </div>
-          <p>Enter the track with one vehicle. Your driver profile, waiver, and inspection status stay connected to this ticket.</p>
-          {% if driver_availability and driver_availability.sold_out %}
-            <div class="ticket-capacity-state sold-out"><strong>Sold out</strong><span>{{ driver_availability.sold }} drivers registered</span></div>
-          {% elif is_driver_account and driver_cars %}
-            <a class="btn ticket-choice-full-button" href="{{ url_for('user.driver_event_checkout', event_id=event.id) }}"><i class="bi bi-arrow-right" aria-hidden="true"></i> Continue</a>
-            <p class="muted-line">Choose your vehicle at checkout.</p>
-          {% elif is_driver_account %}
-            <a class="btn ticket-choice-full-button" href="{{ url_for('user.car_new') }}"><i class="bi bi-plus-circle" aria-hidden="true"></i> Add a vehicle first</a>
-          {% else %}
-            <a class="btn ticket-choice-full-button" href="{{ url_for('auth.user_login', next=url_for('user.event_detail', event_id=event.id)) }}"><i class="bi bi-person" aria-hidden="true"></i> Sign in to drive</a>
-          {% endif %}
-          {% if driver_availability and not driver_availability.unlimited and not driver_availability.sold_out %}<div class="ticket-capacity-state"><strong>{{ driver_availability.remaining }} spots remaining</strong><span>{{ driver_availability.sold }} registered</span></div>{% endif %}
-        </aside>
-      {% endif %}
-      {% set visible_ticket_types = [spectator_ticket_type] + ([vendor_ticket_type] if is_vendor_account and vendor_ticket_type else []) %}
-      {% for ticket_type in visible_ticket_types %}
-        {% set ticket_availability = availability.get(ticket_type.ticket_category) %}
-        {% set purchase_limit = ticket_type.max_per_order or 10 %}
-        {% if ticket_availability and not ticket_availability.unlimited %}{% set purchase_limit = [purchase_limit, ticket_availability.remaining]|min %}{% endif %}
-        <aside class="spectator-purchase-card {% if ticket_type.ticket_category == 'vendor' %}vendor-purchase-card{% else %}spectator-admission-card{% endif %}">
-          <div class="spectator-purchase-heading">
-            <div>
-              <span>{{ 'Spectator admission' if ticket_type.ticket_category == 'spectator' else ticket_type.name }}</span>
-              <strong>{{ money(ticket_type.price_cents) }}</strong>
-            </div>
-            <i class="bi {{ 'bi-shop' if ticket_type.ticket_category == 'vendor' else 'bi-ticket-perforated' }}" aria-hidden="true"></i>
-          </div>
-          <p>{% if ticket_type.ticket_category == 'vendor' %}Paid admission for each vendor representative working on site.{% else %}Watch the event and access the live track experience. Purchase one or more tickets in the shared cart.{% endif %}</p>
-          {% if ticket_availability and ticket_availability.sold_out %}
-            <div class="ticket-capacity-state sold-out"><strong>Sold out</strong><span>{{ ticket_availability.sold }} sold</span></div>
-          {% else %}
-            <form method="post" action="{{ url_for('user.spectator_cart_add') }}" class="spectator-detail-buy-form">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-              <input type="hidden" name="event_id" value="{{ event.id }}">
-              <input type="hidden" name="ticket_type_id" value="{{ ticket_type.id }}">
-              <label for="ticket-quantity-{{ ticket_type.id }}">Quantity</label>
-              <select id="ticket-quantity-{{ ticket_type.id }}" name="quantity">
-                {% for qty in range(1, purchase_limit + 1) %}<option value="{{ qty }}">{{ qty }} {{ 'ticket' if qty == 1 else 'tickets' }}</option>{% endfor %}
-              </select>
-              <button class="btn" type="submit"><i class="bi bi-bag-plus" aria-hidden="true"></i> Add to cart</button>
-            </form>
-            {% if ticket_availability and not ticket_availability.unlimited %}<div class="ticket-capacity-state"><strong>{{ ticket_availability.remaining }} remaining</strong><span>{{ ticket_availability.sold }} sold</span></div>{% endif %}
-          {% endif %}
-        </aside>
-      {% endfor %}
-      <div class="spectator-purchase-note ticket-options-note"><i class="bi bi-shield-check" aria-hidden="true"></i><span>{% if is_vendor_account %}Vendor admission is available only inside your vendor account. {% elif is_driver_account %}Driver entry is limited to one per account; spectator tickets can be purchased together. {% endif %}Each admission receives its own gate credentials.</span></div>
-    </div>
+    {% include 'user/_event_purchase_options.html' %}
   </section>
 
-  <section class="event-vendors-section" aria-labelledby="event-vendors-title">
-    <header>
-      <div><span class="event-page-kicker">At the event</span><h3 id="event-vendors-title">Vendors onsite</h3><p>Confirmed businesses appearing at this event.</p></div>
-      {% if onsite_vendors %}<strong>{{ onsite_vendors|length }} confirmed</strong>{% endif %}
-    </header>
-    {% if onsite_vendors %}
-      <div class="event-vendor-grid">
-        {% for vendor in onsite_vendors %}
-          {% set logo_url = asset_url(vendor.logo_image_path) %}
-          <article>
-            <a class="event-vendor-logo" href="{{ url_for('vendor.public_profile', vendor_id=vendor.id) }}" aria-label="View {{ vendor.business_name }} profile">
-              {% if logo_url %}<img src="{{ logo_url }}" alt="{{ vendor.business_name }} logo">{% else %}<span>{{ vendor.business_name[:1]|upper }}</span>{% endif %}
-            </a>
-            <div><h4><a href="{{ url_for('vendor.public_profile', vendor_id=vendor.id) }}">{{ vendor.business_name }}</a></h4></div>
-          </article>
-        {% endfor %}
-      </div>
-    {% else %}
-      <div class="event-vendors-empty"><i class="bi bi-shop-window" aria-hidden="true"></i><div><strong>Vendor lineup coming soon</strong><span>Confirmed businesses will appear here as the event gets closer.</span></div></div>
-    {% endif %}
-  </section>
+  {% include 'user/_event_vendors.html' %}
 </div>
 {% endblock %}

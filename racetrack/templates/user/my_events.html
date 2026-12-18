@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='driver-private-days.css', v='20261218') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218') }}">
+{% endblock %}
+{% macro event_rows(events, label) %}
+  <section class="event-owned-list">
+    <h3>{{ label }}</h3>
+    <div class="spectator-event-list">
+      {% for event in events %}
+        <a class="spectator-event-row owned-event-link" href="{{ url_for('user.event_hub', event_id=event.id) }}">
+          <time class="spectator-event-date" datetime="{{ event.event_date.isoformat() }}">
+            <span>{{ event.event_date.strftime('%b') }}</span><strong>{{ event.event_date.strftime('%-d') }}</strong><small>{{ event.event_date.year }}</small>
+          </time>
+          <div class="spectator-event-info">
+            <h3>{{ event.event_name }}</h3>
+            <p>{{ event.track.name }}</p>
+            <span class="event-access-status is-owned"><i class="bi bi-check-circle-fill" aria-hidden="true"></i>{{ admission[event.id].label }}</span>
+          </div>
+          <i class="bi bi-chevron-right" aria-hidden="true"></i>
+        </a>
+      {% endfor %}
+    </div>
+  </section>
+{% endmacro %}
+{% block content %}
+<div class="spectator-shop-page">
+  {% include 'user/_event_views.html' %}
+  <header class="spectator-shop-header"><h2>My events</h2></header>
+  {% if upcoming %}{{ event_rows(upcoming, 'Upcoming') }}{% endif %}
+  {% if past %}{{ event_rows(past, 'Past events') }}{% endif %}
+  {% if not upcoming and not past %}
+    <div class="spectator-empty-state">
+      <i class="bi bi-calendar2" aria-hidden="true"></i>
+      <h3>No confirmed events yet</h3>
+      <a href="{{ url_for('user.spectator_events') }}">Browse public events</a>
+    </div>
+  {% endif %}
+</div>
+{% endblock %}

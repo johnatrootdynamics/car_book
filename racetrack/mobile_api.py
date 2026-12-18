@@ -118,6 +118,7 @@ from .services.ticket_service import (
     normalize_ticket_code,
     ticket_verification_url,
 )
+from .services.event_access_service import EventAccess, event_access_for_driver
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states, visible_community_run_posts
 from .services.rental_calendar_service import (
@@ -1707,22 +1708,24 @@ def web_session():
 @mobile_login_required("user")
 def driver_dashboard():
     user = g.mobile_user
+    if not user.static_qr_code:
+        user.static_qr_code = secrets.token_hex(24)
+        db.session.commit()
     cars = Car.query.filter_by(user_id=user.id).order_by(Car.created_at.desc()).all()
-    paid_order_exists = db.session.query(DriverTicketOrder.id).filter(
-        DriverTicketOrder.event_id == EventRegistration.event_id,
-        DriverTicketOrder.user_id == user.id,
-        DriverTicketOrder.payment_status == "paid",
-    ).exists()
+    today = _local_today()
+    access = event_access_for_driver(user.id, from_date=today)
+    registered = {row.event_id for row in EventRegistration.query.filter(
+        EventRegistration.user_id == user.id, EventRegistration.event_id.in_(list(access)),
+    )}
     upcoming = (
-        Event.query.join(EventRegistration, EventRegistration.event_id == Event.id)
-        .filter(
-            EventRegistration.user_id == user.id,
-            Event.event_date >= _local_today(),
-            or_(Event.event_type == "private", paid_order_exists),
-        )
-        .order_by(Event.event_date.asc())
+        Event.query.filter(Event.id.in_(registered))
+        .order_by(Event.event_date, Event.event_start_time, Event.id)
         .all()
     )
+    next_event = upcoming[0] if upcoming else None
+    waiver_alert = None
+    if next_event and event_waiver_status(next_event, user.id)[0] == "missing":
+        waiver_alert = _event_payload(next_event)
     attended = EventRegistration.query.filter(
         EventRegistration.user_id == user.id,
         EventRegistration.checked_in_at.isnot(None),
@@ -1745,6 +1748,8 @@ def driver_dashboard():
                 "tracks_visited": int(tracks),
                 "vehicles": len(cars),
             },
+            "waiver_alert": waiver_alert,
+            "inspection_qr": user.static_qr_code,
             "upcoming_events": [_event_payload(event) for event in upcoming],
             "garage": [_car_payload(car) for car in cars],
         }
@@ -2640,29 +2645,47 @@ def driver_community_connection_remove(connection_id):
 @mobile_api_bp.get("/driver/events")
 @mobile_login_required("user")
 def driver_events():
-    user = g.mobile_user
+    today = _local_today()
+    include_past = request.args.get("include_past") == "1"
+    access = event_access_for_driver(g.mobile_user.id, from_date=None if include_past else today)
     events = (
-        Event.query.filter(
-            Event.event_date >= _local_today(),
+        Event.query.options(selectinload(Event.track)).filter(
             or_(
-                Event.event_type == "public", Event.private_owner_user_id == user.id,
-                db.session.query(EventRegistration.id).filter_by(event_id=Event.id, user_id=user.id).exists(),
+                (Event.event_type == "public") & (Event.event_date >= today),
+                Event.id.in_(list(access)),
             ),
         )
-        .order_by(Event.event_date.asc(), Event.event_start_time.asc())
+        .order_by(Event.event_date, Event.event_start_time, Event.id)
         .all()
     )
-    paid_event_ids = {
-        row.event_id
-        for row in DriverTicketOrder.query.filter_by(user_id=user.id, payment_status="paid").all()
-        if effective_payment_status(row) == "paid"
-    }
     payload = []
     for event in events:
-        item = _event_payload(event, include_availability=True)
-        item["has_driver_ticket"] = event.id in paid_event_ids or event.event_type == "private"
+        item = _event_payload(event, include_availability=event.event_date >= today)
+        item.update(_driver_event_access_payload(access.get(event.id), event, today))
         payload.append(item)
     return jsonify({"events": payload})
+
+
+def _driver_event_access_payload(access, event, today):
+    owned = access or EventAccess()
+    return {
+        "has_driver_ticket": owned.driver or bool(owned.private_role),
+        "has_event_access": access is not None,
+        "ticket_status": owned.label,
+        "is_past": event.event_date < today,
+    }
+
+
+def _event_ticket_payload(ticket, *, include_code=True):
+    payload = {
+        "kind": ticket.kind,
+        "ticket_type": ticket.name,
+        "checked_in_at": _iso(ticket.checked_in_at),
+        "code": ticket.code if include_code else None,
+        "qr_value": ticket_verification_url(ticket.code) if include_code else None,
+        "wallet": wallet_links_for_ticket(ticket.code) if include_code and ticket.name != "Private day entry" else {},
+    }
+    return payload
 
 
 @mobile_api_bp.get("/driver/events/private-rentals")
@@ -3043,16 +3066,23 @@ def driver_private_day_details_update(event_id):
 @mobile_api_bp.get("/driver/events/<int:event_id>")
 @mobile_login_required("user")
 def driver_event(event_id):
-    from .user_routes import _attendee_can_view_event
-
     user = g.mobile_user
     event = db.get_or_404(Event, event_id)
-    registration = EventRegistration.query.filter_by(event_id=event.id, user_id=user.id).first()
-    can_view_live_track = _attendee_can_view_event(event, user.id)
-    if event.event_type == "private" and not can_view_live_track:
+    today = _local_today()
+    access = event_access_for_driver(user.id, event_id=event.id).get(event.id)
+    if event.event_type == "private" and not access:
         return _json_error("That private event is not available to this account.", 403, "forbidden")
-    result = _event_payload(event, include_availability=True)
-    result["can_view_live_track"] = can_view_live_track
+    registration = (
+        EventRegistration.query.filter_by(event_id=event.id, user_id=user.id).first()
+        if access and (access.driver or access.private_role) else None
+    )
+    result = _event_payload(event, include_availability=event.event_date >= today)
+    result.update(_driver_event_access_payload(access, event, today))
+    result["can_view_live_track"] = access is not None
+    result["tickets"] = [
+        _event_ticket_payload(ticket, include_code=event.event_date >= today)
+        for ticket in access.tickets
+    ] if access else []
     if event.event_type == "private":
         result["invite_url"] = private_rental_invite_url(event, user.id)
         result["can_manage_guests"] = event.private_owner_user_id == user.id
@@ -4321,82 +4351,14 @@ def driver_rfid_order_return(order_id, checkout_token=None):
 @mobile_api_bp.get("/driver/tickets")
 @mobile_login_required("user")
 def driver_tickets():
-    user = g.mobile_user
-    tickets = []
-    driver_orders = (
-        DriverTicketOrder.query.join(Event)
-        .filter(
-            DriverTicketOrder.user_id == user.id,
-            DriverTicketOrder.payment_status == "paid",
-            Event.event_date >= _local_today(),
-        )
-        .order_by(DriverTicketOrder.created_at.desc())
-        .all()
-    )
-    for order in driver_orders:
-        if effective_payment_status(order) != "paid":
-            continue
-        registration = EventRegistration.query.filter_by(
-            event_id=order.event_id, user_id=user.id
-        ).first()
-        if not registration:
-            continue
-        tickets.append(
-            {
-                "kind": "driver",
-                "code": registration.checkin_code,
-                "ticket_type": "Driver admission",
-                "event": _event_payload(order.event),
-                "checked_in_at": _iso(registration.checked_in_at),
-                "qr_value": ticket_verification_url(registration.checkin_code),
-                "wallet": wallet_links_for_ticket(registration.checkin_code),
-            }
-        )
-    paid_codes = {ticket["code"] for ticket in tickets}
-    private_registrations = (
-        EventRegistration.query.join(Event)
-        .join(PrivateRentalBooking, PrivateRentalBooking.event_id == Event.id)
-        .filter(
-            EventRegistration.user_id == user.id, Event.event_type == "private", Event.event_date >= _local_today(),
-            PrivateRentalBooking.user_id == Event.private_owner_user_id,
-            PrivateRentalBooking.status == "confirmed", PrivateRentalBooking.payment_status == "paid",
-        )
-        .all()
-    )
-    for registration in private_registrations:
-        if registration.checkin_code not in paid_codes:
-            tickets.append({
-                "kind": "driver", "code": registration.checkin_code, "ticket_type": "Private day entry",
-                "event": _event_payload(registration.event), "checked_in_at": _iso(registration.checked_in_at),
-                "qr_value": ticket_verification_url(registration.checkin_code), "wallet": {},
-            })
-    spectator_items = (
-        SpectatorOrderItem.query.join(SpectatorOrder)
-        .join(Event, Event.id == SpectatorOrderItem.event_id)
-        .filter(
-            SpectatorOrder.user_id == user.id,
-            SpectatorOrder.payment_status == "paid",
-            Event.event_date >= _local_today(),
-        )
-        .order_by(SpectatorOrder.created_at.desc(), SpectatorOrderItem.id.asc())
-        .all()
-    )
-    for item in spectator_items:
-        if not item.qr_code or effective_payment_status(item.order) != "paid":
-            continue
-        tickets.append(
-            {
-                "kind": item.ticket_category,
-                "code": item.qr_code,
-                "ticket_type": item.ticket_type_name,
-                "event": _event_payload(item.event),
-                "checked_in_at": _iso(item.checked_in_at),
-                "qr_value": ticket_verification_url(item.qr_code),
-                "wallet": wallet_links_for_ticket(item.qr_code),
-            }
-        )
-    tickets.sort(key=lambda item: item["event"]["date"], reverse=True)
-    return jsonify({"tickets": tickets})
+    access = event_access_for_driver(g.mobile_user.id, from_date=_local_today())
+    events = Event.query.options(selectinload(Event.track)).filter(Event.id.in_(list(access))).order_by(
+        Event.event_date.desc(), Event.id.desc(),
+    ).all()
+    return jsonify({"tickets": [
+        {**_event_ticket_payload(ticket), "event": _event_payload(event)}
+        for event in events for ticket in access[event.id].tickets
+    ]})
 
 
 @mobile_api_bp.get("/driver/garage")

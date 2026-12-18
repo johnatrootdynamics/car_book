@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='cookie-notice.css', v='20261115') }}">
   <script src="{{ url_for('static', filename='cookie-notice.js', v='20261115') }}" defer></script>
   {% if current_user.is_authenticated and is_user %}
-    <link rel="stylesheet" href="{{ url_for('static', filename='notifications.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='notifications.css', v='20261218') }}">
     <script src="{{ url_for('static', filename='notifications.js') }}" defer></script>
   {% endif %}
   {% block page_styles %}{% endblock %}
@@ -39,18 +39,11 @@
     <aside class="sidebar">
       <a class="sidebar-logo" href="{{ url_for('auth.home') }}" aria-label="Track Ops home">{% include "shared/brand_logo.html" %}</a>
       {% if is_user %}
-        <div class="driver-sidebar-account">
-          <a class="sidebar-profile sidebar-profile-card {% if (request.endpoint or '') in ['user.profile_settings','user.rfid_tags','auth.security'] or (request.endpoint or '').startswith('waiver.driver_') %}active{% endif %}" href="{{ url_for('user.profile_settings') }}" aria-label="Open profile settings">
-            {% if current_user.profile_image_url %}{% set profile_img = asset_url(current_user.profile_image_url) %}{% if profile_img %}<img class="profile-photo" src="{{ profile_img }}" alt="Profile photo">{% else %}<span class="profile-photo-fallback">{{ (current_user.first_name or 'D')[0] }}</span>{% endif %}{% else %}<span class="profile-photo-fallback">{{ (current_user.first_name or 'D')[0] }}</span>{% endif %}
-            <span class="sidebar-profile-copy"><strong>{{ current_user.first_name }} {{ current_user.last_name }}</strong><small>@{{ current_user.username or ('driver' ~ current_user.id) }}</small></span>
-            <i class="bi bi-chevron-right sidebar-profile-chevron" aria-hidden="true"></i>
-          </a>
-          <a class="notification-bell" aria-label="Notifications" title="Notifications"
-             href="{{ url_for('user.notifications') }}" data-notification-bell="{{ url_for('user.notification_state') }}"
-             {% if request.endpoint == 'user.notifications' %}aria-current="page"{% endif %}>
-            <i class="bi bi-bell" aria-hidden="true"></i><span data-unread-badge aria-hidden="true" hidden></span>
-          </a>
-        </div>
+        <a class="sidebar-profile sidebar-profile-card {% if (request.endpoint or '') in ['user.profile_settings','user.rfid_tags','auth.security'] or (request.endpoint or '').startswith('waiver.driver_') %}active{% endif %}" href="{{ url_for('user.profile_settings') }}" aria-label="Open profile settings">
+          {% if current_user.profile_image_url %}{% set profile_img = asset_url(current_user.profile_image_url) %}{% if profile_img %}<img class="profile-photo" src="{{ profile_img }}" alt="Profile photo">{% else %}<span class="profile-photo-fallback">{{ (current_user.first_name or 'D')[0] }}</span>{% endif %}{% else %}<span class="profile-photo-fallback">{{ (current_user.first_name or 'D')[0] }}</span>{% endif %}
+          <span class="sidebar-profile-copy"><strong>{{ current_user.first_name }} {{ current_user.last_name }}</strong><small>@{{ current_user.username or ('driver' ~ current_user.id) }}</small></span>
+          <i class="bi bi-chevron-right sidebar-profile-chevron" aria-hidden="true"></i>
+        </a>
       {% elif is_vendor %}
         <a href="{{ url_for('vendor.dashboard') }}" class="brand-wrap vendor-sidebar-brand">
           <span class="brand">{{ current_user.business_name }}</span>
@@ -65,10 +58,16 @@
       <nav class="side-nav" aria-label="Main navigation">
         {% set ep = request.endpoint or '' %}
         {% if current_user.is_authenticated and is_user %}
-          <a class="side-link {% if ep in ['user.dashboard','user.event_hub','user.event_schedule','user.attendee_live_track'] %}active{% endif %}" href="{{ url_for('user.dashboard') }}"><span class="sidebar-icon"><i class="bi bi-grid"></i></span><span class="sidebar-label">Dashboard</span></a>
-          <a class="side-link {% if ep in ['user.spectator_events','user.event_detail','user.spectator_cart','user.spectator_checkout','user.spectator_order_success','user.spectator_tickets'] or ep.startswith('user.private_rental') %}active{% endif %}" href="{{ url_for('user.spectator_events') }}"><span class="sidebar-icon"><i class="bi bi-calendar-event"></i></span><span class="sidebar-label">Events</span></a>
+          <a class="side-link {% if ep == 'user.dashboard' %}active{% endif %}" href="{{ url_for('user.dashboard') }}"><span class="sidebar-icon"><i class="bi bi-grid"></i></span><span class="sidebar-label">Dashboard</span></a>
+          <a class="side-link {% if ep in ['user.spectator_events','user.event_detail','user.event_hub','user.event_schedule','user.attendee_live_track','user.attendee_run_history','user.driver_event_checkout','user.spectator_cart','user.spectator_checkout','user.spectator_order_success','user.spectator_tickets'] or ep.startswith('user.private_rental') %}active{% endif %}" href="{{ url_for('user.spectator_events') }}"><span class="sidebar-icon"><i class="bi bi-calendar-event"></i></span><span class="sidebar-label">Events</span></a>
           <a class="side-link {% if ep in ['user.discover','user.tracks_directory'] %}active{% endif %}" href="{{ url_for('user.discover') }}"><span class="sidebar-icon"><i class="bi bi-compass-fill"></i></span><span class="sidebar-label">Discover</span></a>
           <a class="side-link {% if ep.startswith('user.community') %}active{% endif %}" href="{{ url_for('user.community') }}"><span class="sidebar-icon"><i class="bi bi-people"></i></span><span class="sidebar-label">Community</span></a>
+          <a class="side-link side-notifications {{ 'active' if ep == 'user.notifications' else '' }}" aria-label="Notifications"
+             href="{{ url_for('user.notifications') }}" data-notification-bell="{{ url_for('user.notification_state') }}"
+             {% if ep == 'user.notifications' %}aria-current="page"{% endif %}>
+            <span class="sidebar-icon"><i class="bi bi-bell" aria-hidden="true"></i></span><span class="sidebar-label">Notifications</span>
+            <span class="side-notification-count" data-unread-badge aria-hidden="true" hidden></span>
+          </a>
         {% endif %}
         {% if is_vendor %}
           <a class="side-link {% if ep == 'vendor.dashboard' %}active{% endif %}" href="{{ url_for('vendor.dashboard') }}"><span class="sidebar-icon"><i class="bi bi-grid"></i></span><span class="sidebar-label">Vendor Dashboard</span></a>
