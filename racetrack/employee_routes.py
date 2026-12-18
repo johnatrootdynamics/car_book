@@ -9,7 +9,7 @@ from flask import Blueprint, current_app, flash, jsonify, redirect, render_templ
 from flask_login import current_user, login_required
 from itsdangerous import BadData, URLSafeTimedSerializer
 from sqlalchemy import case, func, or_
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from werkzeug.security import check_password_hash, generate_password_hash
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
@@ -2595,11 +2595,15 @@ def event_waiver_update(event_id):
             expected_revision=request.form.get("waiver_revision", type=int),
             confirmed=request.form.get("confirm_waiver_reset") == "1",
         )
+        db.session.commit()
     except EventWaiverChangeError as exc:
         db.session.rollback()
         flash(str(exc), "error")
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Failed to replace driver waiver for event %s", event_id)
+        flash("The waiver could not be replaced. Please try again.", "error")
     else:
-        db.session.commit()
         if changed:
             flash("Waiver replaced. Drivers must sign the new waiver for this event.", "success")
     return redirect(url_for("employee.event_detail", event_id=event_id, view="general", _anchor="event-waiver"))

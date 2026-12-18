@@ -154,7 +154,7 @@
         </form>
         {% if replacements %}
           <dialog class="event-waiver-dialog" id="event-waiver-dialog" aria-labelledby="event-waiver-title" aria-describedby="event-waiver-warning">
-            <form method="post" action="{{ url_for('employee.event_waiver_update', event_id=event.id) }}" class="stack-form" data-enhanced>
+            <form method="post" action="{{ url_for('employee.event_waiver_update', event_id=event.id) }}" class="stack-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
               <input type="hidden" name="waiver_revision" value="{{ event.waiver_revision }}">
               <input type="hidden" name="confirm_waiver_reset" value="1">

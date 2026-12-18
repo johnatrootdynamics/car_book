@@ -362,7 +362,7 @@ CREATE TABLE IF NOT EXISTS driver_waivers (
   waiver_template_id INT NOT NULL,
   boldsign_document_id VARCHAR(255) NULL,
   boldsign_signer_email VARCHAR(255) NULL,
-  status ENUM('not_sent','sent','viewed','signed','declined','expired','failed') NOT NULL DEFAULT 'not_sent',
+  status VARCHAR(20) NOT NULL DEFAULT 'not_sent',
   signing_url TEXT NULL,
   signed_pdf_url TEXT NULL,
   webhook_payload JSON NULL,

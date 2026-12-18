@@ -57,6 +57,18 @@ def load_user(user_id):
     return account if credentials_match(account, session.get("credential_version")) else None
 
 
+def _migrate_driver_waiver_status(conn):
+    status_type = conn.exec_driver_sql(
+        "SELECT DATA_TYPE FROM information_schema.COLUMNS "
+        "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'driver_waivers' "
+        "AND COLUMN_NAME = 'status'"
+    ).scalar()
+    if status_type == "enum":
+        conn.exec_driver_sql(
+            "ALTER TABLE driver_waivers MODIFY COLUMN status VARCHAR(20) NOT NULL DEFAULT 'not_sent'"
+        )
+
+
 def create_app():
     load_dotenv()
     app = Flask(__name__)
@@ -345,6 +357,7 @@ def create_app():
         db.create_all()
 
         with db.engine.begin() as conn:
+            _migrate_driver_waiver_status(conn)
             conn.exec_driver_sql(
                 "ALTER TABLE private_rental_slots ADD COLUMN IF NOT EXISTS automatic TINYINT(1) NOT NULL DEFAULT 0"
             )

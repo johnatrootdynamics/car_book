@@ -17,7 +17,7 @@ from flask import Blueprint, current_app, g, jsonify, make_response, redirect, r
 from flask_login import login_user
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy import func, or_
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import selectinload
 from urllib.parse import urlencode, urlsplit
 from werkzeug.datastructures import FileStorage
@@ -5670,10 +5670,14 @@ def staff_event_waiver_update(event_id):
             event, body["waiver_id"], expected_revision=body.get("waiver_revision"),
             confirmed=body.get("confirm_waiver_reset") is True,
         )
+        db.session.commit()
     except EventWaiverChangeError as exc:
         db.session.rollback()
         return _json_error(str(exc), exc.status, exc.code)
-    db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("Failed to replace driver waiver for event %s", event_id)
+        return _json_error("The waiver could not be replaced. Please try again.", 503, "waiver_save_failed")
     return jsonify(_staff_general_payload(event))
 
 
