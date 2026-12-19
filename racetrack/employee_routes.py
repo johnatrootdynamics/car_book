@@ -492,6 +492,7 @@ def run_history(event_id):
     if guard:
         return guard
     event = Event.query.filter_by(id=event_id, track_id=active_track_id()).first_or_404()
+    expire_stale_track_states(event.track_id)
     runs = TrackRun.query.filter_by(
         track_id=active_track_id(), event_id=event.id
     ).order_by(TrackRun.started_at.asc()).all()

@@ -5702,6 +5702,7 @@ def _event_run_payload(run, *, attendee, include_details=False, voter_id=None):
 
 
 def _event_history_payload(event, *, attendee=False):
+    expire_stale_track_states(event.track_id)
     query = TrackRun.query.options(
         selectinload(TrackRun.participants).selectinload(TrackRunParticipant.driver),
         selectinload(TrackRun.participants).selectinload(TrackRunParticipant.car),

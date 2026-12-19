@@ -18,6 +18,7 @@ from racetrack.security import credential_fingerprint
 from racetrack.services.demo_data_service import create_demo_track
 from racetrack.services.rental_calendar_service import rental_today
 from racetrack.services.run_service import expire_stale_track_states
+from racetrack.services.track_time import event_end_utc
 from test_browser_privacy import PageMarkup, make_privacy_test_app
 
 
@@ -295,9 +296,11 @@ class PrivateDayRunsTest(unittest.TestCase):
             run_id = run.id
             staff_session = {"_user_id": office.get_id(), "credential_version": credential_fingerprint(office)}
 
-        observation = self.client.post("/api/v1/scanners/observations", headers=self.devices["entry"], json={
-            "event_id": "uninspected-entry", "epc": "BEEF02", "observed_at": "2026-12-19T02:53:57Z",
-        })
+        with patch("racetrack.scanner_api.datetime", wraps=datetime) as clock:
+            clock.utcnow.return_value = datetime(2026, 12, 19, 2, 53, 57)
+            observation = self.client.post("/api/v1/scanners/observations", headers=self.devices["entry"], json={
+                "event_id": "uninspected-entry", "epc": "BEEF02", "observed_at": "2026-12-19T02:53:57Z",
+            })
         self.assertEqual(observation.json["results"][0]["status"], "denied")
         denied_reason = "Driver has not checked in; Event inspection has not been passed"
         self.assertEqual(observation.json["results"][0]["reason"], denied_reason)
@@ -328,6 +331,52 @@ class PrivateDayRunsTest(unittest.TestCase):
             live_data = self.client.get(f"/employee/events/{self.event_id}/live-track/data", base_url=self.origin)
         self.assertIn(b"data-live-event-status>Past event</span>", staff_live.data)
         self.assertTrue(live_data.json["event_is_past"])
+
+    def test_event_cutoff_closes_live_run_and_rejects_late_scans(self):
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            # A missing start time must not bypass the configured end.
+            event.event_start_time = None
+            event.event_end_time = time(16)
+            cutoff = event_end_utc(event)
+            db.session.commit()
+        entrance = "/api/v1/scanners/observations"
+        started = cutoff - timedelta(seconds=5)
+
+        def scan(scan_id, observed_at, received_at):
+            with patch("racetrack.scanner_api.datetime", wraps=datetime) as clock:
+                clock.utcnow.return_value = received_at
+                response = self.client.post(entrance, headers=self.devices["entry"], json={
+                    "event_id": scan_id, "epc": "123ABC", "observed_at": observed_at.isoformat() + "Z",
+                })
+            return response.json["results"][0]
+
+        self.assertEqual(scan("before-end", started, started)["status"], "accepted")
+        with patch("racetrack.services.run_service.datetime", wraps=datetime) as clock:
+            clock.utcnow.return_value = cutoff - timedelta(seconds=1)
+            live = self.client.get(self.private_day + "/live", headers=self.headers["owner"]).json["live"]
+            self.assertEqual(live["count"], 1)
+            original_id = live["active_run"]["id"]
+
+            # The normal scanner heartbeat closes the run, even without a live page open.
+            clock.utcnow.return_value = cutoff
+            self.assertEqual(self.client.post("/api/v1/scanners/heartbeat", headers=self.devices["entry"],
+                                              json={"reader_connected": True}).status_code, 200)
+            live = self.client.get(self.private_day + "/live", headers=self.headers["owner"]).json["live"]
+            self.assertEqual((live["count"], live["active_runs"]), (0, []))
+            self.assertEqual(live["runs"][0]["id"], original_id)
+            self.assertEqual(live["runs"][0]["ended_at"], cutoff.isoformat())
+
+        for scan_id, observed_at in (("at-end", cutoff), ("queued-entry", started),
+                                     ("after-end", cutoff + timedelta(seconds=1))):
+            with self.subTest(scan_id=scan_id):
+                outcome = scan(scan_id, observed_at, cutoff + timedelta(seconds=2))
+                self.assertEqual((outcome["status"], outcome["reason"]),
+                                 ("denied", "Outside configured event hours"))
+        with self.app.app_context():
+            run = TrackRun.query.filter_by(event_id=self.event_id).one()
+            self.assertEqual((run.status, run.ended_at, run.participants[0].exited_at),
+                             ("completed", cutoff, cutoff))
 
     def test_inspection_picker_uses_track_time_and_scheduled_end(self):
         event_day = date(2026, 12, 18)

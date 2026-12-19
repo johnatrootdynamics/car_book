@@ -2,7 +2,6 @@ import hashlib
 import secrets
 from datetime import datetime, timedelta
 from datetime import timezone
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from flask import Blueprint, current_app, jsonify, request
 from itsdangerous import BadSignature, URLSafeSerializer
@@ -17,7 +16,8 @@ from .models import (
 from .services.waiver_service import event_waiver_status
 from .services.payment_service import payment_is_confirmed
 from .services.rental_service import confirmed_private_rental
-from .services.run_service import AUTO_EXIT_SECONDS, enter_run, exit_run
+from .services.run_service import AUTO_EXIT_SECONDS, enter_run, exit_run, expire_stale_track_states
+from .services.track_time import event_end_utc, track_timezone
 
 
 scanner_api_bp = Blueprint("scanner_api", __name__, url_prefix="/api/v1/scanners")
@@ -67,28 +67,24 @@ def _parse_datetime(value):
 
 
 def _event_for_observation(track_id, observed_at):
-    try:
-        track_timezone = ZoneInfo(current_app.config.get("TRACK_TIMEZONE", "America/New_York"))
-    except ZoneInfoNotFoundError:
-        track_timezone = timezone.utc
-    local_observed_at = observed_at.replace(tzinfo=timezone.utc).astimezone(track_timezone)
+    local_observed_at = observed_at.replace(tzinfo=timezone.utc).astimezone(track_timezone())
     events = Event.query.filter_by(
         track_id=track_id, event_date=local_observed_at.date()
     ).order_by(Event.id.asc()).all()
     observed_time = local_observed_at.time().replace(tzinfo=None)
-    timed_matches = [
+    matching = [
         event for event in events
+        if (event.event_start_time is None or event.event_start_time <= observed_time)
+        and observed_at < event_end_utc(event)
+    ]
+    timed_matches = [
+        event for event in matching
         if event.event_start_time and event.event_end_time
-        and event.event_start_time <= observed_time <= event.event_end_time
     ]
     if timed_matches:
         return max(timed_matches, key=lambda event: event.event_start_time or datetime.min.time())
-    untimed_matches = [
-        event for event in events
-        if not event.event_start_time or not event.event_end_time
-    ]
-    if len(untimed_matches) == 1:
-        return untimed_matches[0]
+    if len(matching) == 1:
+        return matching[0]
     return None
 
 
@@ -177,6 +173,8 @@ def heartbeat():
     device.reader_connected = bool(data.get("reader_connected", False))
     device.software_version = str(data.get("software_version") or device.software_version or "")[:60] or None
     db.session.commit()
+    if device.track_id:
+        expire_stale_track_states(device.track_id)
     return jsonify(ok=True, scanner={"name": device.name, "role": device.role})
 
 
@@ -185,6 +183,7 @@ def observations():
     device = _device_from_bearer()
     if not device:
         return jsonify(error="invalid scanner token"), 401
+    received_at = datetime.utcnow()
     payload = request.get_json(silent=True)
     data = payload if isinstance(payload, dict) else {}
     rows = data.get("observations") if isinstance(data.get("observations"), list) else [data]
@@ -218,17 +217,24 @@ def observations():
         db.session.flush()
         if result == "accepted":
             track = Track.query.filter_by(id=device.track_id).populate_existing().with_for_update().one()
+            desired_state = device.role == "track_entrance"
+            event = _event_for_observation(track.id, observed_at) if desired_state else None
+            outside_hours = desired_state and (not event or received_at >= event_end_utc(event))
             state = TrackCarStatus.query.filter_by(
                 track_id=track.id, car_id=tag.car_id,
             ).with_for_update().first()
             if not state:
                 state = TrackCarStatus(track_id=device.track_id, car_id=tag.car_id)
                 db.session.add(state)
-            desired_state = device.role == "track_entrance"
+            if outside_hours:
+                # Keep the denial on the scan even if a newer read already updated the car.
+                result, reason = "denied", "Outside configured event hours"
+                observation.result, observation.reason = result, reason
             if not state.changed_at or observed_at >= state.changed_at:
                 if desired_state:
-                    event = _event_for_observation(track.id, observed_at)
-                    eligible, eligibility_reason = _driver_eligibility(event, tag)
+                    eligible, eligibility_reason = (
+                        (False, reason) if outside_hours else _driver_eligibility(event, tag)
+                    )
                     if state.is_on_track:
                         timeout_at = state.changed_at + timedelta(seconds=AUTO_EXIT_SECONDS)
                         if observed_at >= timeout_at:
