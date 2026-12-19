@@ -421,6 +421,26 @@ function LiveRunVoting({ eventId, runId, votes }: { eventId: number; runId: numb
   </View>;
 }
 
+function LiveCarPhoto({ uri, label }: { uri?: string | null; label: string }) {
+  // Keep the loaded photo when polling returns a fresh signature for the same file.
+  const [source] = useState(uri);
+  const [failed, setFailed] = useState(false);
+  return <View style={styles.liveCarPhoto}>
+    {source && !failed ? <Image
+      source={{ uri: source }}
+      style={styles.liveCarPhotoImage}
+      resizeMode="cover"
+      accessibilityLabel={`Photo of ${label}`}
+      onError={() => setFailed(true)}
+    /> : <SymbolView
+      name={{ ios: 'car.side.fill', android: 'directions_car', web: 'directions_car' }}
+      size={25}
+      tintColor={palette.muted}
+      accessible={false}
+    />}
+  </View>;
+}
+
 function LivePanel({ data }: { data: OperationData }) {
   const live = data.live!;
   const [video, setVideo] = useState<{ url: string; title: string } | null>(null);
@@ -445,6 +465,11 @@ function LivePanel({ data }: { data: OperationData }) {
           <Text style={styles.personEmail}>Entered {dateTimeLabel(car.entered_at)}{car.scanner ? ` · ${car.scanner}` : ''}</Text>
           {!car.eligible ? <Text style={styles.warningText}>⚠ {car.eligibility_reason || 'Not eligible for track entry'}</Text> : null}
         </View>
+        <LiveCarPhoto
+          key={car.car_image_url?.includes('X-Amz-Signature=') ? car.car_image_url.split('?')[0] : car.car_image_url}
+          uri={car.car_image_url}
+          label={car.car.label}
+        />
       </Card>)}
       {live.voting_enabled && runId != null && activeRuns.has(runId)
         ? <LiveRunVoting eventId={data.event.id} runId={runId} votes={activeRuns.get(runId)?.votes} />
@@ -542,6 +567,8 @@ const styles = StyleSheet.create({
   laneCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 }, laneNumber: { width: 34, height: 34, borderRadius: 11, backgroundColor: palette.navy, alignItems: 'center', justifyContent: 'center' }, laneNumberText: { color: 'white', fontWeight: '900' },
   liveCount: { minHeight: 122, backgroundColor: palette.navy, alignItems: 'center', justifyContent: 'center' }, liveNumber: { color: 'white', fontSize: 45, fontWeight: '900' }, liveLabel: { color: palette.muted, fontWeight: '800' }, liveDot: { position: 'absolute', top: 15, right: 15, width: 10, height: 10, borderRadius: 5, backgroundColor: '#12B76A' }, liveCar: { flexDirection: 'row', alignItems: 'center', gap: 12 }, warningCard: { borderColor: '#FDA29B', backgroundColor: palette.redSoft }, warningText: { color: palette.red, fontSize: 12, fontWeight: '800', marginTop: 5 },
   votePanel: { gap: 6, paddingBottom: 8 },
+  liveCarPhoto: { width: 88, height: 62, borderRadius: 10, overflow: 'hidden', backgroundColor: palette.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
+  liveCarPhotoImage: { width: '100%', height: '100%' },
   voteAction: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: palette.line, alignItems: 'center', justifyContent: 'center', padding: 6 },
   voteSelected: { borderColor: palette.accent, backgroundColor: palette.accentSoft },
   historySummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, historyCount: { color: palette.accent, fontSize: 18, fontWeight: '900' }, runCard: { gap: 12 }, runTime: { color: palette.ink, fontSize: 16, fontWeight: '900', marginTop: 3 }, voteLine: { flexDirection: 'row', gap: 14 }, voteUp: { color: palette.green, fontWeight: '900' }, voteDown: { color: palette.red, fontWeight: '900' }, videoButton: { minHeight: 48, borderRadius: 13, paddingHorizontal: 13, backgroundColor: palette.accentSoft, flexDirection: 'row', alignItems: 'center', gap: 9 }, videoText: { color: palette.accent, fontWeight: '900' }, videoStatus: { color: palette.muted, fontSize: 12, textTransform: 'capitalize' }, runDrivers: { borderTopWidth: 1, borderTopColor: palette.line }, runDriver: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 11 }, driverName: { color: palette.ink, fontSize: 14, fontWeight: '900' }, driverCar: { color: palette.muted, fontSize: 12, marginTop: 1 }, driverTimes: { color: palette.muted, fontSize: 10, marginTop: 2 },
