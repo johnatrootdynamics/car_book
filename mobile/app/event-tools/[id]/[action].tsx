@@ -44,7 +44,7 @@ type Run = {
   participants: RunParticipant[]; votes?: { up: number; down: number };
   videos?: { id: number; name: string; source_key: string; status: string; url?: string | null }[];
 };
-type LiveCar = RunParticipant & { scanner?: string | null; eligible: boolean; eligibility_reason?: string | null };
+type LiveCar = RunParticipant & { run_id?: number | null; scanner?: string | null; eligible: boolean; eligibility_reason?: string | null };
 type OperationData = {
   event: TrackEvent;
   general?: General;
@@ -371,10 +371,28 @@ function LanesPanel({ eventId, data, onData }: PanelProps) {
 function LivePanel({ data }: { data: OperationData }) {
   const live = data.live!;
   const [video, setVideo] = useState<{ url: string; title: string } | null>(null);
+  const carsByRun = new Map<number | null, LiveCar[]>();
+  for (const car of live.cars) {
+    const runId = car.run_id === undefined ? live.active_run?.id ?? null : car.run_id;
+    const group = carsByRun.get(runId);
+    if (group) group.push(car);
+    else carsByRun.set(runId, [car]);
+  }
   return <>
     <Card style={styles.liveCount}><Text style={styles.liveNumber}>{live.count}</Text><Text style={styles.liveLabel}>{live.count === 1 ? 'car on track' : 'cars on track'}</Text><View style={styles.liveDot} /></Card>
-    <SectionTitle title="On track now" action={live.active_run ? <Text style={ui.body}>Run #{live.active_run.id} · Since {dateTimeLabel(live.active_run.started_at)}</Text> : undefined} />
-    {live.cars.length ? live.cars.map(car => <Card key={car.car_id} style={[styles.liveCar, !car.eligible && styles.warningCard]}><Avatar label={car.driver} uri={car.driver_image_url} /><View style={{ flex: 1 }}><Text style={styles.personName}>{car.driver}</Text><Text style={ui.body}>{car.car.label}{car.car.color ? ` · ${car.car.color}` : ''}</Text><Text style={styles.personEmail}>Entered {dateTimeLabel(car.entered_at)}{car.scanner ? ` · ${car.scanner}` : ''}</Text>{!car.eligible ? <Text style={styles.warningText}>⚠ {car.eligibility_reason || 'Not eligible for track entry'}</Text> : null}</View></Card>) : <Empty title="Track is clear" detail="Activated cars appear here as soon as they enter." />}
+    <SectionTitle title="On track now" />
+    {live.cars.length ? [...carsByRun].map(([runId, cars]) => <View key={runId ?? 'unassigned'} style={{ gap: 8 }}>
+      {runId != null ? <Text style={styles.smallCaps}>Run #{runId}</Text> : null}
+      {cars.map(car => <Card key={car.car_id} style={[styles.liveCar, !car.eligible && styles.warningCard]}>
+        <Avatar label={car.driver} uri={car.driver_image_url} />
+        <View style={{ flex: 1 }}>
+          <Text style={styles.personName}>{car.driver}</Text>
+          <Text style={ui.body}>{car.car.label}{car.car.color ? ` · ${car.car.color}` : ''}</Text>
+          <Text style={styles.personEmail}>Entered {dateTimeLabel(car.entered_at)}{car.scanner ? ` · ${car.scanner}` : ''}</Text>
+          {!car.eligible ? <Text style={styles.warningText}>⚠ {car.eligibility_reason || 'Not eligible for track entry'}</Text> : null}
+        </View>
+      </Card>)}
+    </View>) : <Empty title="Track is clear" detail="Activated cars appear here as soon as they enter." />}
     <SectionTitle title="Previous runs" />
     {live.runs.length ? live.runs.map((run, index) => <RunCard key={run.id} run={run} number={live.runs.length - index} compact onVideo={(url, title) => setVideo({ url, title })} />) : <Empty title="No completed runs" detail="Completed sessions will appear here automatically." />}
     {video ? <RunVideo url={video.url} title={video.title} onClose={() => setVideo(null)} /> : null}

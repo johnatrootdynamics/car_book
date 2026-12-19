@@ -98,7 +98,7 @@ from .services.rental_service import (
     publish_rental_availability,
     rental_month_context,
 )
-from .services.run_service import AUTO_EXIT_SECONDS, expire_stale_track_states
+from .services.run_service import AUTO_EXIT_SECONDS, active_run_ids, expire_stale_track_states
 from .services.ticket_service import ensure_order_ticket_codes, normalize_ticket_code
 from .services.track_logo_service import InvalidTrackLogo, TrackLogoStorageError, store_track_logo
 from .services.waiver_service import (
@@ -529,6 +529,7 @@ def live_track_data(event_id):
     states = TrackCarStatus.query.filter_by(
         track_id=active_track_id(), event_id=event.id, is_on_track=True
     ).order_by(TrackCarStatus.changed_at.asc()).all()
+    run_ids = active_run_ids(event.id)
     blocked_entries = (
         TrackCarStatus.query.join(ScannerObservation, TrackCarStatus.last_observation_id == ScannerObservation.id)
         .filter(
@@ -550,6 +551,7 @@ def live_track_data(event_id):
         "issues": state.eligibility_reason.split("; ") if state.eligibility_reason else ["Entry requirements not met"],
     } for state in blocked_entries], cars=[{
         "car_id": state.car_id,
+        "run_id": run_ids.get(state.car_id),
         "car": f"{state.car.car_year} {state.car.make} {state.car.model}",
         "color": state.car.color,
         "driver": f"{state.car.owner.first_name} {state.car.owner.last_name}",
@@ -1447,7 +1449,8 @@ def track_profile():
     track = Track.query.get_or_404(active_track_id())
     form = TrackProfileForm(obj=track)
     layouts = TrackLayout.query.filter_by(track_id=track.id).order_by(TrackLayout.name.asc()).all()
-    return render_template("employee/track_profile.html", track=track, form=form, layouts=layouts)
+    return render_template("employee/track_profile.html", track=track, form=form, layouts=layouts,
+                           max_run_gap_seconds=AUTO_EXIT_SECONDS)
 
 
 @employee_bp.post("/track-profile/logo")
@@ -2004,6 +2007,23 @@ def update_track():
     else:
         flash("Could not update track profile. Check form fields.", "error")
     return redirect(url_for("employee.dashboard"))
+
+
+@employee_bp.post("/track/run-gap")
+@login_required
+def update_run_gap():
+    guard = require_office_staff()
+    if guard:
+        return guard
+    track = Track.query.get_or_404(active_track_id())
+    gap = request.form.get("run_gap_seconds", type=int)
+    if gap is None or not 1 <= gap <= AUTO_EXIT_SECONDS:
+        flash(f"Enter a run gap from 1 to {AUTO_EXIT_SECONDS} seconds.", "error")
+    else:
+        track.run_gap_seconds = gap
+        db.session.commit()
+        flash("Run gap updated.", "success")
+    return redirect(url_for("employee.track_profile"))
 
 
 @employee_bp.route("/track-layouts/new", methods=["POST"])

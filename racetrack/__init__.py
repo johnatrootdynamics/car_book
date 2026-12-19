@@ -477,6 +477,9 @@ def create_app():
                 "ALTER TABLE tracks ADD COLUMN IF NOT EXISTS logo_image_path VARCHAR(500) NULL"
             )
             conn.exec_driver_sql(
+                "ALTER TABLE tracks ADD COLUMN IF NOT EXISTS run_gap_seconds INT NOT NULL DEFAULT 8"
+            )
+            conn.exec_driver_sql(
                 "ALTER TABLE tracks ADD COLUMN IF NOT EXISTS stripe_secret_key VARCHAR(255) NULL"
             )
             conn.exec_driver_sql(

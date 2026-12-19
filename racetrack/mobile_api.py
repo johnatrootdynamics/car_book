@@ -122,7 +122,7 @@ from .services.event_access_service import (
     EventAccess, driver_event_checklist, event_access_for_driver, registration_inspection_status,
 )
 from .services.wallet_service import wallet_links_for_ticket
-from .services.run_service import expire_stale_track_states, visible_community_run_posts
+from .services.run_service import active_run_ids, expire_stale_track_states, visible_community_run_posts
 from .services.rental_calendar_service import (
     RentalScheduleApprovalRequired, create_private_opening, customer_rental_slots, lock_rental_track,
     office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date, reopen_rental_dates,
@@ -5613,9 +5613,11 @@ def _event_live_payload(event, *, attendee=False):
         .order_by(TrackCarStatus.changed_at.asc())
         .all()
     )
-    active_run = TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id, status="active").order_by(
+    run_ids = active_run_ids(event.id)
+    active_runs = TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id, status="active").order_by(
         TrackRun.started_at.desc(), TrackRun.id.desc(),
-    ).first()
+    ).all()
+    active_payloads = [_event_run_payload(run, attendee=attendee) for run in active_runs]
     completed_runs = (
         TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id, status="completed")
         .order_by(TrackRun.ended_at.desc(), TrackRun.id.desc())
@@ -5626,10 +5628,12 @@ def _event_live_payload(event, *, attendee=False):
         "event": _event_payload(event),
         "live": {
             "count": len(states),
-            "active_run": _event_run_payload(active_run, attendee=attendee) if active_run else None,
+            "active_run": active_payloads[0] if active_payloads else None,
+            "active_runs": active_payloads,
             "cars": [
                 {
                     "car_id": state.car_id,
+                    "run_id": run_ids.get(state.car_id),
                     "car": _car_payload(state.car),
                     **_run_driver_payload(state.car.owner, attendee=attendee),
                     "car_image_url": _mobile_asset_url(state.car.image_url),

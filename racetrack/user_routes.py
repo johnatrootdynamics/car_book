@@ -3008,7 +3008,7 @@ def _attendee_run_signature(runs):
         [
             run.id,
             run.status,
-            [[participant.id, participant.driver.public_username] for participant in run.participants],
+            [[participant.id, participant.driver.public_username, bool(participant.exited_at)] for participant in run.participants],
             sum(1 for vote in run.votes if vote.vote == 1),
             sum(1 for vote in run.votes if vote.vote == -1),
             [[video.id, video.status, video.object_key] for video in run.videos],
@@ -3026,7 +3026,7 @@ def _attendee_run_version(runs, voting_enabled):
 
 def _attendee_live_context(event):
     expire_stale_track_states(event.track_id)
-    runs = (
+    run_query = (
         TrackRun.query.options(
             selectinload(TrackRun.participants).selectinload(TrackRunParticipant.car),
             selectinload(TrackRun.participants).selectinload(TrackRunParticipant.driver),
@@ -3035,11 +3035,9 @@ def _attendee_live_context(event):
         )
         .filter_by(event_id=event.id)
         .order_by(TrackRun.started_at.desc())
-        .limit(31)
-        .all()
     )
-    active_run = next((run for run in runs if run.status == "active"), None)
-    completed_runs = [run for run in runs if run.status == "completed"][:30]
+    active_runs = run_query.filter_by(status="active").all()
+    completed_runs = run_query.filter_by(status="completed").limit(30).all()
     completed_run_ids = [run.id for run in completed_runs]
     shared_run_ids = {
         run_id
@@ -3050,7 +3048,7 @@ def _attendee_live_context(event):
         )
         .all()
     } if completed_run_ids else set()
-    displayed_runs = ([active_run] if active_run else []) + completed_runs
+    displayed_runs = active_runs + completed_runs
     vote_summary = {
         run.id: {
             "up": sum(1 for vote in run.votes if vote.vote == 1),
@@ -3063,12 +3061,12 @@ def _attendee_live_context(event):
         for run in displayed_runs
     }
     return {
-        "active_run": active_run,
+        "active_runs": active_runs,
         "completed_runs": completed_runs,
         "shared_run_ids": shared_run_ids,
         "vote_summary": vote_summary,
         "current_version": _attendee_run_version(
-            [active_run] if active_run else [], event.run_voting_enabled
+            active_runs, event.run_voting_enabled
         ),
         "history_version": _attendee_run_version(
             completed_runs, event.run_voting_enabled

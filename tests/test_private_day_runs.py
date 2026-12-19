@@ -17,6 +17,7 @@ from racetrack.scanner_api import _token_serializer, scanner_api_bp
 from racetrack.security import credential_fingerprint
 from racetrack.services.demo_data_service import create_demo_track
 from racetrack.services.rental_calendar_service import rental_today
+from racetrack.services.run_service import expire_stale_track_states
 from test_browser_privacy import PageMarkup, make_privacy_test_app
 
 
@@ -86,6 +87,88 @@ class PrivateDayRunsTest(unittest.TestCase):
     def browser_login(self, role):
         with self.client.session_transaction(base_url=self.origin) as session:
             session.update(self.sessions[role])
+
+    def test_entrance_groups_distinct_cars_and_overlapping_runs_close_independently(self):
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            owner = event.private_owner
+            registration = EventRegistration.query.filter_by(event_id=event.id, user_id=owner.id).one()
+            guest = EventRegistration.query.filter(
+                EventRegistration.event_id == event.id, EventRegistration.user_id != owner.id,
+            ).one()
+            guest.checked_in_at = datetime.utcnow()
+            office = Employee.query.filter_by(role="office_staff").first()
+            office.track_id = event.track_id
+            visitor = User.query.filter(User.id.notin_([owner.id, guest.user_id])).first()
+            third_car = Car(user_id=visitor.id, car_year=2020, make="Ford", model="Mustang", color="Blue")
+            db.session.add(third_car)
+            db.session.flush()
+            third = EventRegistration(event_id=event.id, user_id=visitor.id, car_id=third_car.id,
+                                      checkin_code="DRT-THIRD-ENTRY", checked_in_at=datetime.utcnow())
+            db.session.add(third)
+            db.session.flush()
+            for item, epc in ((guest, "BEEF02"), (third, "BEEF03")):
+                db.session.add(Inspection(event_registration_id=item.id, inspected_by_employee_id=office.id, passed=True))
+                db.session.add(RfidTag(epc=epc, public_serial=epc, activation_code_hash="test",
+                                       car_id=item.car_id, status="active"))
+            db.session.commit()
+            car_ids = [registration.car_id, guest.car_id, third.car_id]
+            track_id = event.track_id
+            start = datetime.combine(event.event_date, time(17))
+            self.assertEqual(event.track.run_gap_seconds, 8)
+            staff_session = {"_user_id": office.get_id(), "credential_version": credential_fingerprint(office)}
+
+        def scan(epc, seconds, reader="entry"):
+            observed = start + timedelta(seconds=seconds)
+            data = {"event_id": f"{reader}-{seconds}", "epc": epc, "observed_at": observed.isoformat() + "Z"}
+            response = self.client.post("/api/v1/scanners/observations", headers=self.devices[reader], json=data)
+            self.assertEqual(response.json["results"][0]["status"], "accepted")
+
+        scan("123ABC", 0)
+        scan("BEEF02", 8)
+        scan("123ABC", 15)
+        scan("BEEF03", 17)
+        with self.app.app_context():
+            first, second = TrackRun.query.order_by(TrackRun.started_at).all()
+            self.assertEqual([entry.car_id for entry in first.participants], car_ids[:2])
+            self.assertEqual([entry.car_id for entry in second.participants], car_ids[2:])
+            self.assertEqual((first.status, second.status), ("active", "active"))
+            first_id, second_id = first.id, second.id
+
+        self.browser_login("owner")
+        live = self.client.get(f"/user/events/{self.event_id}/live/state", base_url=self.origin)
+        self.assertIn(f'id="run-{first_id}"', live.json["current_html"])
+        self.assertIn(f'id="run-{second_id}"', live.json["current_html"])
+        with self.client.session_transaction(base_url=self.origin) as session:
+            session.update(staff_session)
+        employee_live = self.client.get(f"/employee/events/{self.event_id}/live-track/data", base_url=self.origin)
+        self.assertEqual({car["car_id"]: car["run_id"] for car in employee_live.json["cars"]},
+                         dict(zip(car_ids, (first_id, first_id, second_id))))
+
+        scan("BEEF02", 40, reader="exit")
+        with self.app.app_context(), patch("racetrack.services.run_service.datetime") as clock:
+            clock.utcnow.return_value = start + timedelta(seconds=70)
+            self.assertEqual(expire_stale_track_states(track_id), 1)
+            first, second = TrackRun.query.order_by(TrackRun.started_at).all()
+            self.assertEqual((first.status, first.ended_at), ("completed", start + timedelta(seconds=70)))
+            self.assertEqual(second.status, "active")
+            clock.utcnow.return_value = start + timedelta(seconds=72)
+            self.assertEqual(expire_stale_track_states(track_id), 1)
+            self.assertEqual(second.status, "completed")
+
+        profile = self.client.get("/employee/track-profile", base_url=self.origin)
+        csrf_token = PageMarkup(profile.get_data(as_text=True)).csrf_token
+        saved = self.client.post("/employee/track/run-gap", base_url=self.origin,
+                                 headers={"Referer": self.origin + "/employee/track-profile"},
+                                 data={"csrf_token": csrf_token, "run_gap_seconds": 12})
+        self.assertEqual(saved.status_code, 302)
+        scan("123ABC", 80)
+        scan("BEEF02", 91)
+        with self.app.app_context():
+            track = db.session.get(Track, track_id)
+            self.assertEqual(track.run_gap_seconds, 12)
+            current_run = TrackRun.query.filter_by(track_id=track_id, status="active").one()
+            self.assertEqual([entry.car_id for entry in current_run.participants], car_ids[:2])
 
     def test_owner_can_edit_only_name_and_notes(self):
         endpoint = self.private_day + "/private-details"

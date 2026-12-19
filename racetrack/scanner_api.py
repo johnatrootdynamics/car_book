@@ -12,11 +12,12 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from .models import (
     DriverTicketOrder, Event, EventRegistration, Inspection, RfidTag,
     ScannerDevice, ScannerObservation, TrackCarStatus, Track,
-    TrackRun, TrackRunParticipant, db,
+    db,
 )
 from .services.waiver_service import event_waiver_status
 from .services.payment_service import payment_is_confirmed
 from .services.rental_service import confirmed_private_rental
+from .services.run_service import AUTO_EXIT_SECONDS, enter_run, exit_run
 
 
 scanner_api_bp = Blueprint("scanner_api", __name__, url_prefix="/api/v1/scanners")
@@ -56,8 +57,11 @@ def _device_from_bearer():
 
 
 def _parse_datetime(value):
+    if not isinstance(value, str):
+        return None
     try:
-        return datetime.fromisoformat((value or "").replace("Z", "+00:00")).replace(tzinfo=None)
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone(timezone.utc).replace(tzinfo=None) if parsed.tzinfo else parsed
     except (TypeError, ValueError):
         return None
 
@@ -122,52 +126,6 @@ def _driver_eligibility(event, tag):
     return not issues, "; ".join(issues) or None
 
 
-def _record_run_transition(device, tag, desired_state, observed_at, event, eligible):
-    db.session.query(Track.id).filter(Track.id == device.track_id).with_for_update().one()
-    if desired_state:
-        if not eligible or not event:
-            return
-        active_run = TrackRun.query.filter_by(
-            track_id=device.track_id, event_id=event.id, status="active"
-        ).first()
-        if not active_run:
-            active_run = TrackRun(
-                track_id=device.track_id,
-                event_id=event.id if event else None,
-                started_at=observed_at,
-            )
-            db.session.add(active_run)
-            db.session.flush()
-        participant = TrackRunParticipant.query.filter_by(run_id=active_run.id, car_id=tag.car_id).first()
-        if not participant:
-            db.session.add(TrackRunParticipant(
-                run_id=active_run.id, car_id=tag.car_id,
-                driver_id=tag.car.user_id, entered_at=observed_at,
-            ))
-        return
-    active_run = (
-        TrackRun.query.join(TrackRunParticipant)
-        .filter(
-            TrackRun.track_id == device.track_id,
-            TrackRun.status == "active",
-            TrackRunParticipant.car_id == tag.car_id,
-        ).first()
-    )
-    if not active_run:
-        return
-    participant = TrackRunParticipant.query.filter_by(run_id=active_run.id, car_id=tag.car_id).first()
-    if participant and not participant.exited_at:
-        participant.exited_at = observed_at
-    db.session.flush()
-    remaining = TrackCarStatus.query.filter_by(
-        track_id=device.track_id, event_id=active_run.event_id,
-        is_on_track=True, is_eligible=True
-    ).count()
-    if remaining == 0:
-        active_run.status = "completed"
-        active_run.ended_at = observed_at
-
-
 @scanner_api_bp.post("/registration/start")
 def registration_start():
     data = request.get_json(silent=True) or {}
@@ -227,19 +185,22 @@ def observations():
     device = _device_from_bearer()
     if not device:
         return jsonify(error="invalid scanner token"), 401
-    data = request.get_json(silent=True) or {}
+    payload = request.get_json(silent=True)
+    data = payload if isinstance(payload, dict) else {}
     rows = data.get("observations") if isinstance(data.get("observations"), list) else [data]
+    rows = [row if isinstance(row, dict) else {} for row in rows[:250]]
     results = []
-    for row in rows[:250]:
+    # Apply delayed observations in timestamp order within each batch.
+    batch = [(_parse_datetime(row.get("observed_at")), index, row) for index, row in enumerate(rows)]
+    for observed_at, index, row in sorted(batch, key=lambda item: (item[0] or datetime.min, item[1])):
         event_uuid = str(row.get("event_id") or row.get("event_uuid") or "").strip()
         epc = normalize_epc(row.get("epc") or row.get("tag_value"))
-        observed_at = _parse_datetime(row.get("observed_at"))
         if not event_uuid or not epc or not observed_at:
-            results.append({"event_id": event_uuid, "status": "invalid"})
+            results.append((index, {"event_id": event_uuid, "status": "invalid"}))
             continue
         existing = ScannerObservation.query.filter_by(scanner_id=device.id, event_uuid=event_uuid).first()
         if existing:
-            results.append({"event_id": event_uuid, "status": "duplicate"})
+            results.append((index, {"event_id": event_uuid, "status": "duplicate"}))
             continue
         tag = RfidTag.query.filter_by(epc=epc, status="active").first()
         result, reason = "accepted", None
@@ -256,44 +217,50 @@ def observations():
         db.session.add(observation)
         db.session.flush()
         if result == "accepted":
-            state = TrackCarStatus.query.filter_by(track_id=device.track_id, car_id=tag.car_id).first()
+            track = Track.query.filter_by(id=device.track_id).populate_existing().with_for_update().one()
+            state = TrackCarStatus.query.filter_by(
+                track_id=track.id, car_id=tag.car_id,
+            ).with_for_update().first()
             if not state:
                 state = TrackCarStatus(track_id=device.track_id, car_id=tag.car_id)
                 db.session.add(state)
             desired_state = device.role == "track_entrance"
             if not state.changed_at or observed_at >= state.changed_at:
-                event = _event_for_observation(device.track_id, observed_at)
-                was_eligible = state.is_eligible
                 if desired_state:
-                    db.session.query(Track.id).filter(Track.id == device.track_id).with_for_update().one()
+                    event = _event_for_observation(track.id, observed_at)
                     eligible, eligibility_reason = _driver_eligibility(event, tag)
+                    if state.is_on_track:
+                        timeout_at = state.changed_at + timedelta(seconds=AUTO_EXIT_SECONDS)
+                        if observed_at >= timeout_at:
+                            exit_run(track.id, tag.car_id, timeout_at)
+                        elif not eligible or state.event_id != event.id:
+                            exit_run(track.id, tag.car_id, observed_at)
                     state.event_id = event.id if event else None
                     state.is_eligible = eligible
                     state.eligibility_reason = eligibility_reason
                     state.is_on_track = eligible
-                    if not eligible:
+                    if eligible:
+                        enter_run(track, event, tag.car, observed_at)
+                    else:
                         result = "denied"
                         reason = eligibility_reason
                         observation.result = result
                         observation.reason = reason
                 else:
-                    eligible = was_eligible
                     state.is_on_track = False
+                    exit_run(track.id, tag.car_id, observed_at)
                 state.last_scanner_id = device.id
                 state.last_observation_id = observation.id
                 state.changed_at = observed_at
                 db.session.flush()
-                _record_run_transition(
-                    device, tag, desired_state, observed_at, event, eligible
-                )
         result_payload = {"event_id": event_uuid, "status": result}
         if reason:
             result_payload["reason"] = reason
-        results.append(result_payload)
+        results.append((index, result_payload))
     device.last_seen_at = datetime.utcnow()
     try:
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
         return jsonify(error="observation conflict; retry the batch"), 409
-    return jsonify(results=results)
+    return jsonify(results=[result for _, result in sorted(results)])

@@ -75,6 +75,7 @@ class Track(db.Model):
     state = db.Column(db.String(100), nullable=False)
     layout_image_path = db.Column(db.String(255), nullable=True)
     logo_image_path = db.Column(db.String(500), nullable=True)
+    run_gap_seconds = db.Column(db.Integer, nullable=False, default=8, server_default="8")
     spectator_payment_provider = db.Column(db.String(50), nullable=False, default="stripe")
     stripe_secret_key = db.Column(db.String(255), nullable=True)
     stripe_webhook_secret = db.Column(db.String(255), nullable=True)

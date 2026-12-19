@@ -33,6 +33,15 @@
       <a class="btn btn-secondary" href="{{ url_for('employee.track_profile') }}">Cancel</a>
     </div>
   </form>
+  <h3>Automatic run grouping</h3>
+  <p class="muted-line">An eligible car starts a new run when the gap since the last new entrant exceeds this setting.</p>
+  <form method="post" action="{{ url_for('employee.update_run_gap') }}" class="form-grid">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Run gap (seconds)
+      <input type="number" name="run_gap_seconds" min="1" max="{{ max_run_gap_seconds }}" value="{{ track.run_gap_seconds }}" required>
+    </label>
+    <div><button type="submit" class="btn btn-sm">Save run gap</button></div>
+  </form>
   <div class="row-space" style="margin-top:18px;">
     <h3>Track logo</h3>
     {% set track_logo_url = asset_url(track.logo_image_path) %}
