@@ -132,7 +132,7 @@ export default function RentalGuestsScreen() {
 }
 
 function DriverLabel({ driver }: { driver: Driver }) {
-  return <View style={styles.driver}><Text style={styles.name}>{driver.name}</Text><Text style={ui.body}>@{driver.username}</Text></View>;
+  return <View style={styles.driver}><Text style={styles.name}>@{driver.username}</Text></View>;
 }
 
 function GuestSection({ title, drivers, empty }: { title: string; drivers: Driver[]; empty: string }) {

@@ -14,7 +14,7 @@ from werkzeug.security import generate_password_hash
 from racetrack import csrf, login_manager
 from racetrack.auth import auth_bp
 from racetrack.browser_privacy import configure_browser_privacy
-from racetrack.models import db, SpectatorCart, User
+from racetrack.models import db, SpectatorCart, SpectatorOrder, User
 from racetrack.user_routes import user_bp
 from racetrack.waiver_routes import waiver_bp
 
@@ -159,6 +159,29 @@ class BrowserPrivacyTest(unittest.TestCase):
             self.assertEqual(saved_session["spectator_cart_token"], token)
         with self.app.app_context():
             self.assertEqual(SpectatorCart.query.count(), 1)
+
+    def test_driver_registration_explains_which_identity_fields_are_private(self):
+        response = self.get("/register")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b"Other drivers see only your username.", response.data)
+        self.assertIn(b"Your full name, email address, and phone number are private.", response.data)
+        self.assertEqual(response.data.count(b'aria-describedby="driver-identity-privacy"'), 4)
+
+    def test_account_receipt_requires_the_buyer(self):
+        with self.app.app_context():
+            order = SpectatorOrder(order_number="SP-TEST-ACCOUNT", user_id=self.driver_id,
+                                   guest_full_name="Private Buyer", guest_email="buyer@example.test",
+                                   guest_phone="555-0119", payment_status="paid")
+            db.session.add(order)
+            db.session.commit()
+            path = f"/user/spectator/order/{order.id}"
+        self.assertEqual(self.get(path).status_code, 404)
+        self.login()
+        response = self.get(path)
+        self.assertEqual(response.status_code, 200)
+        for value in (b"Private Buyer", b"buyer@example.test", b"555-0119"):
+            self.assertIn(value, response.data)
+        self.assertTrue(response.cache_control.private and response.cache_control.no_store)
 
     def test_logout_clears_session_and_legacy_remember_cookie(self):
         self.login()

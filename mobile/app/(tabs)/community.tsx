@@ -459,7 +459,7 @@ function PostCard({ post, viewerId, busy, commentBody, expanded, onReact, onShar
   return <Card style={styles.post}>
     <View style={styles.postHead}>
       <Avatar user={post.author} />
-      <View style={{ flex: 1 }}><Text style={styles.author}>{post.author.name}</Text><Text style={styles.meta}>@{post.author.username} · {relativeTime(post.created_at)}</Text></View>
+      <View style={{ flex: 1 }}><Text style={styles.author}>@{post.author.username}</Text><Text style={styles.meta}>{relativeTime(post.created_at)}</Text></View>
       <Pressable accessibilityLabel="Post options" onPress={onOptions} style={styles.moreButton}><SymbolView name={{ ios: 'ellipsis', android: 'ellipsis', web: 'ellipsis' } as any} tintColor={palette.muted} size={20} /></Pressable>
     </View>
 
@@ -477,7 +477,7 @@ function PostCard({ post, viewerId, busy, commentBody, expanded, onReact, onShar
       <PostAction symbol="arrowshape.turn.up.right" label={busy === `share-${post.id}` ? 'Sharing…' : 'Share'} disabled={post.is_owner || busy === `share-${post.id}`} onPress={onShare} />
     </View>
 
-    {comments.map(comment => <View key={comment.id} style={styles.comment}><Avatar user={comment.author} size={30} /><View style={styles.commentBubble}><View style={styles.commentHead}><Text style={styles.commentAuthor}>{comment.author.name} <Text style={styles.commentTime}>@{comment.author.username} · {relativeTime(comment.created_at)}</Text></Text>{comment.author.id !== viewerId ? <Pressable accessibilityLabel="Comment options" onPress={() => onCommentOptions(comment)} style={styles.commentOptions}><SymbolView name={{ ios: 'ellipsis', android: 'ellipsis', web: 'ellipsis' } as any} tintColor={palette.muted} size={15} /></Pressable> : null}</View><Text style={styles.commentBody}>{comment.body}</Text></View></View>)}
+    {comments.map(comment => <View key={comment.id} style={styles.comment}><Avatar user={comment.author} size={30} /><View style={styles.commentBubble}><View style={styles.commentHead}><Text style={styles.commentAuthor}>@{comment.author.username} <Text style={styles.commentTime}>· {relativeTime(comment.created_at)}</Text></Text>{comment.author.id !== viewerId ? <Pressable accessibilityLabel="Comment options" onPress={() => onCommentOptions(comment)} style={styles.commentOptions}><SymbolView name={{ ios: 'ellipsis', android: 'ellipsis', web: 'ellipsis' } as any} tintColor={palette.muted} size={15} /></Pressable> : null}</View><Text style={styles.commentBody}>{comment.body}</Text></View></View>)}
     {post.comments.length > 1 ? <Pressable onPress={onToggleComments}><Text style={styles.commentToggle}>{expanded ? 'Show less' : `View all ${post.comments.length} comments`}</Text></Pressable> : null}
     {expanded ? <View style={styles.commentForm}><Field value={commentBody} maxLength={400} onChangeText={onCommentBody} placeholder="Write a comment…" style={styles.commentField} onSubmitEditing={onSendComment} /><Pressable disabled={!commentBody.trim() || busy === `comment-${post.id}`} onPress={onSendComment} style={[styles.sendButton, (!commentBody.trim() || busy === `comment-${post.id}`) && styles.disabled]}><SymbolView name={{ ios: 'arrow.up', android: 'arrow.up', web: 'arrow.up' } as any} tintColor="white" size={16} /></Pressable></View> : null}
   </Card>;
@@ -492,7 +492,7 @@ function PostAction({ symbol, label, active = false, busy = false, disabled = fa
 
 function SharedPost({ post }: { post: CommunityPost }) {
   return <View style={styles.sharedPost}>
-    <View style={styles.sharedHead}><Avatar user={post.author} size={34} /><View style={{ flex: 1 }}><Text style={styles.sharedAuthor}>{post.author.name}</Text><Text style={styles.meta}>@{post.author.username} · {relativeTime(post.created_at)}</Text></View></View>
+    <View style={styles.sharedHead}><Avatar user={post.author} size={34} /><View style={{ flex: 1 }}><Text style={styles.sharedAuthor}>@{post.author.username}</Text><Text style={styles.meta}>{relativeTime(post.created_at)}</Text></View></View>
     {post.body ? <Text style={styles.sharedBody}>{post.body}</Text> : null}
     <PostContent post={post} nested />
   </View>;
@@ -546,7 +546,7 @@ function ActivityViewContent({ data, busy, onAccept, onRemove, onOpenPost }: { d
 }
 
 function PersonRow({ user, detail, primary, secondary, tertiary, dangerSecondary = false, busy, onPrimary, onSecondary, onTertiary }: { user: CommunityUser; detail: string; primary?: string; secondary?: string; tertiary?: string; dangerSecondary?: boolean; busy: boolean; onPrimary?: () => void; onSecondary?: () => void; onTertiary?: () => void }) {
-  return <Card style={styles.personRow}><Avatar user={user} /><View style={{ flex: 1 }}><Text style={styles.personName}>{user.name}</Text><Text style={styles.personHandle}>@{user.username} · {detail}</Text></View><View style={styles.personActions}>{primary ? <Pressable disabled={busy} onPress={onPrimary} style={[styles.smallPrimary, busy && styles.disabled]}><Text style={styles.smallPrimaryText}>{busy ? '…' : primary}</Text></Pressable> : null}<View style={styles.personMinorActions}>{secondary ? <Pressable disabled={busy} onPress={onSecondary}><Text style={[styles.secondaryAction, dangerSecondary && styles.dangerAction]}>{secondary}</Text></Pressable> : null}{tertiary ? <Pressable disabled={busy} onPress={onTertiary}><Text style={styles.dangerAction}>{tertiary}</Text></Pressable> : null}</View></View></Card>;
+  return <Card style={styles.personRow}><Avatar user={user} /><View style={{ flex: 1 }}><Text style={styles.personName}>@{user.username}</Text><Text style={styles.personHandle}>{detail}</Text></View><View style={styles.personActions}>{primary ? <Pressable disabled={busy} onPress={onPrimary} style={[styles.smallPrimary, busy && styles.disabled]}><Text style={styles.smallPrimaryText}>{busy ? '…' : primary}</Text></Pressable> : null}<View style={styles.personMinorActions}>{secondary ? <Pressable disabled={busy} onPress={onSecondary}><Text style={[styles.secondaryAction, dangerSecondary && styles.dangerAction]}>{secondary}</Text></Pressable> : null}{tertiary ? <Pressable disabled={busy} onPress={onTertiary}><Text style={styles.dangerAction}>{tertiary}</Text></Pressable> : null}</View></View></Card>;
 }
 
 function ComposerModal({ visible, me, body, image, busy, onBody, onPhoto, onRemovePhoto, onClose, onPublish }: { visible: boolean; me: CommunityUser; body: string; image: { uri: string; dataUrl: string } | null; busy: boolean; onBody: (body: string) => void; onPhoto: () => void; onRemovePhoto: () => void; onClose: () => void; onPublish: () => void }) {

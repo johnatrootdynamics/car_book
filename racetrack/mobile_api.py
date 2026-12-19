@@ -908,13 +908,19 @@ def _driver_run_payload(run, user_id, shared_run_ids=None):
     }
 
 
-def _community_user_payload(user):
-    display_name = f"{user.first_name} {user.last_name}".strip()
+def _driver_identity(user, *, private=False):
+    if private:
+        return f"{user.first_name} {user.last_name}".strip(), f"{user.first_name[:1]}{user.last_name[:1]}".upper()
+    return f"@{user.public_username}", user.public_username[:2].upper()
+
+
+def _community_user_payload(user, *, private=False):
+    display_name, initials = _driver_identity(user, private=private)
     return {
         "id": user.id,
-        "username": user.username or f"driver{user.id}",
+        "username": user.public_username,
         "name": display_name,
-        "initials": f"{user.first_name[:1]}{user.last_name[:1]}".upper(),
+        "initials": initials,
         "image_url": _mobile_asset_url(user.profile_image_url),
     }
 
@@ -1617,7 +1623,7 @@ def driver_profile():
         or_(DriverConnection.user_one_id == driver.id, DriverConnection.user_two_id == driver.id),
     ).count()
     return jsonify({
-        **_community_user_payload(driver),
+        **_community_user_payload(driver, private=True),
         "driver_class": driver.driver_class,
         "connections": connections,
     })
@@ -2012,17 +2018,13 @@ def driver_community():
         pattern = f"%{people_query}%"
         suggestion_users = (
             User.query.filter(
-                or_(
-                    User.username.ilike(pattern),
-                    User.first_name.ilike(pattern),
-                    User.last_name.ilike(pattern),
-                ),
+                User.username.ilike(pattern),
                 User.id.notin_(counterpart_ids | {user.id}),
                 User.id.notin_(blocked_ids or {-1}),
                 User.deleted_at.is_(None),
                 User.community_suspended_at.is_(None),
             )
-            .order_by(User.username.asc(), User.first_name.asc())
+            .order_by(User.username.asc(), User.id.asc())
             .limit(8)
             .all()
         )
@@ -2076,7 +2078,7 @@ def driver_community():
                 User.deleted_at.is_(None),
                 User.community_suspended_at.is_(None),
             )
-            .order_by(User.username.asc(), User.first_name.asc())
+            .order_by(User.username.asc(), User.id.asc())
             .limit(8)
             .all()
             if suggestion_ids
@@ -3024,7 +3026,7 @@ def _driver_private_rental_invite_response(event):
 
 
 def _rental_guest_payload(driver):
-    return {"id": driver.id, "name": f"{driver.first_name} {driver.last_name}".strip(), "username": driver.username}
+    return {"id": driver.id, "name": f"@{driver.public_username}", "username": driver.public_username}
 
 
 @mobile_api_bp.route("/driver/private-rentals/events/<int:event_id>/guests", methods=["GET", "POST"])
@@ -3134,7 +3136,7 @@ def driver_event_runs(event_id, view):
     event = db.get_or_404(Event, event_id)
     if not _attendee_can_view_event(event, g.mobile_user.id):
         return _json_error("This event is available to its attendees.", 403, "forbidden")
-    payload = _event_live_payload(event, attendee=True) if view == "live" else _event_history_payload(event, completed_only=True)
+    payload = _event_live_payload(event, attendee=True) if view == "live" else _event_history_payload(event, attendee=True)
     response = jsonify(payload)
     response.headers["Cache-Control"] = "no-store"
     return response
@@ -5574,14 +5576,21 @@ def _staff_analytics_payload(event):
     }
 
 
-def _run_participant_payload(participant):
+def _run_driver_payload(driver, *, attendee):
+    name, initials = _driver_identity(driver, private=not attendee)
+    return {
+        "driver_id": driver.id,
+        "driver": name,
+        "driver_initials": initials,
+        "driver_image_url": _mobile_asset_url(driver.profile_image_url),
+    }
+
+
+def _run_participant_payload(participant, *, attendee):
     return {
         "car_id": participant.car_id,
         "car": _car_payload(participant.car),
-        "driver_id": participant.driver_id,
-        "driver": f"{participant.driver.first_name} {participant.driver.last_name}".strip(),
-        "driver_initials": f"{participant.driver.first_name[:1]}{participant.driver.last_name[:1]}",
-        "driver_image_url": _mobile_asset_url(participant.driver.profile_image_url),
+        **_run_driver_payload(participant.driver, attendee=attendee),
         "car_image_url": _mobile_asset_url(participant.car.image_url),
         "entered_at": _iso(participant.entered_at),
         "exited_at": _iso(participant.exited_at),
@@ -5613,15 +5622,12 @@ def _event_live_payload(event, *, attendee=False):
         "event": _event_payload(event),
         "live": {
             "count": len(states),
-            "active_run": _event_run_payload(active_run) if active_run else None,
+            "active_run": _event_run_payload(active_run, attendee=attendee) if active_run else None,
             "cars": [
                 {
                     "car_id": state.car_id,
                     "car": _car_payload(state.car),
-                    "driver_id": state.car.owner.id,
-                    "driver": f"{state.car.owner.first_name} {state.car.owner.last_name}".strip(),
-                    "driver_initials": f"{state.car.owner.first_name[:1]}{state.car.owner.last_name[:1]}",
-                    "driver_image_url": _mobile_asset_url(state.car.owner.profile_image_url),
+                    **_run_driver_payload(state.car.owner, attendee=attendee),
                     "car_image_url": _mobile_asset_url(state.car.image_url),
                     "entered_at": _iso(state.changed_at),
                     "scanner": state.last_scanner.name if not attendee and state.last_scanner else None,
@@ -5631,20 +5637,20 @@ def _event_live_payload(event, *, attendee=False):
                 for state in states
             ],
             "runs": [
-                _event_run_payload(run, include_details=attendee)
+                _event_run_payload(run, attendee=attendee, include_details=attendee)
                 for run in completed_runs
             ],
         },
     }
 
 
-def _event_run_payload(run, *, include_details=False):
+def _event_run_payload(run, *, attendee, include_details=False):
     payload = {
         "id": run.id,
         "status": run.status,
         "started_at": _iso(run.started_at),
         "ended_at": _iso(run.ended_at),
-        "participants": [_run_participant_payload(participant) for participant in run.participants],
+        "participants": [_run_participant_payload(participant, attendee=attendee) for participant in run.participants],
     }
     if include_details:
         payload["votes"] = {
@@ -5664,21 +5670,21 @@ def _event_run_payload(run, *, include_details=False):
     return payload
 
 
-def _event_history_payload(event, *, completed_only=False):
+def _event_history_payload(event, *, attendee=False):
     query = TrackRun.query.options(
         selectinload(TrackRun.participants).selectinload(TrackRunParticipant.driver),
         selectinload(TrackRun.participants).selectinload(TrackRunParticipant.car),
         selectinload(TrackRun.videos),
         selectinload(TrackRun.votes),
     ).filter_by(track_id=event.track_id, event_id=event.id)
-    if completed_only:
+    if attendee:
         query = query.filter_by(status="completed")
     runs = query.order_by(TrackRun.started_at.desc(), TrackRun.id.desc()).all()
     return {
         "event": _event_payload(event),
         "history": {
             "runs": [
-                _event_run_payload(run, include_details=True)
+                _event_run_payload(run, attendee=attendee, include_details=True)
                 for run in runs
             ]
         },

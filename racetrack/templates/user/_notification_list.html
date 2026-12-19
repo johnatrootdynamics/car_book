@@ -5,7 +5,7 @@
     <span class="notification-icon"><i class="bi bi-calendar-event" aria-hidden="true"></i></span>
     <div class="notification-copy">
       <strong>{{ event.event_name }}</strong>
-      <span>{{ event.private_owner.first_name }} {{ event.private_owner.last_name }} invited you to a private day.</span>
+      <span>@{{ event.private_owner.public_username }} invited you to a private day.</span>
       <small>{{ event.track.name }} · {{ event.event_date.strftime('%b %-d, %Y') }}</small>
     </div>
     <form method="post" action="{{ url_for('user.open_notification', invitation_id=invite.id) }}">

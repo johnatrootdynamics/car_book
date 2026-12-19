@@ -200,6 +200,25 @@ class CouponCheckoutTest(unittest.TestCase):
         self.assertEqual((dashboard["coupons"][0]["used"], dashboard["coupons"][0]["discount_cents"]), (1, 2500))
 
     @patch("racetrack.user_routes._safe_send_email")
+    def test_guest_receipt_is_available_to_the_checkout_browser(self, _email):
+        self.coupon("GUESTFREE", ["spectator"], percent=100, event_id=self.event_id)
+        token = self.web_form(f"/user/events/{self.event_id}")
+        added = self.web_post("/user/spectator/cart/add", token, event_id=self.event_id,
+                              ticket_type_id=self.spectator_id, quantity=1)
+        self.assertEqual(added.status_code, 302)
+        url = "/user/spectator/checkout"
+        placed = self.web_post(url, self.web_form(url), payment_method="other", full_name="Private Guest",
+                               email="guest@example.com", phone="5551234567",
+                               coupon_code="GUESTFREE", coupon_total_cents=0)
+        self.assertEqual(placed.status_code, 302)
+        self.assertIn("/user/spectator/order/", placed.location)
+        receipt = self.client.get(placed.location, base_url=self.origin)
+        self.assertEqual(receipt.status_code, 200)
+        self.assertIn(b"Private Guest", receipt.data)
+        outsider = self.app.test_client().get(placed.location, base_url=self.origin)
+        self.assertEqual(outsider.status_code, 404)
+
+    @patch("racetrack.user_routes._safe_send_email")
     @patch("racetrack.user_routes.stripe.checkout.Session.create")
     def test_vendor_coupon_reduces_only_eligible_cart_items_and_stripe_matches(self, stripe_create, _email):
         self.enable_provider("stripe")

@@ -124,6 +124,24 @@ class MobileCommunityFeedTest(unittest.TestCase):
         self.assertEqual(payload["connections"], [])
         self.assertIsNone(payload["next_cursor"])
 
+    def test_other_drivers_are_displayed_and_searchable_by_username(self):
+        with self.app.app_context():
+            friend = db.session.get(User, self.friend_id)
+            friend.first_name, friend.last_name = "Private", "Friendname"
+            stranger = db.session.get(User, self.stranger_id)
+            stranger.first_name, stranger.last_name = "Private", "Searchname"
+            self.post(friend.id, datetime(2026, 11, 17, 12, 0))
+            db.session.commit()
+        feed = self.get_feed()
+        self.assertEqual((feed["posts"][0]["author"]["name"], feed["posts"][0]["author"]["initials"]), ("@friend", "FR"))
+        self.assertNotIn("Friendname", str(feed))
+
+        headers = {"Authorization": f"Bearer {self.token}"}
+        path = "/api/v1/mobile/driver/community"
+        self.assertEqual(self.client.get(f"{path}?people=searchname", headers=headers).json["suggestions"], [])
+        suggestions = self.client.get(f"{path}?people=stranger", headers=headers).json["suggestions"]
+        self.assertEqual([item["user"]["name"] for item in suggestions], ["@stranger"])
+
     def test_feed_and_comments_hide_private_blocked_deleted_and_suspended_users(self):
         when = datetime(2026, 11, 17, 13, 0)
         with self.app.app_context():

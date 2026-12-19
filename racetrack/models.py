@@ -58,6 +58,10 @@ class User(db.Model, UserMixin):
     def account_type(self):
         return "user"
 
+    @property
+    def public_username(self):
+        return self.username or f"driver{self.id}"
+
     def get_id(self):
         return f"user:{self.id}"
 

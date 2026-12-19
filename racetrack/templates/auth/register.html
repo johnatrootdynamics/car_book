@@ -13,12 +13,15 @@
   <div class="vendor-register-layout">
     <form method="post" class="card vendor-profile-form driver-register-form" data-enhanced>
       {{ form.hidden_tag() }}
-      <div class="vendor-form-section-head public"><span>Driver profile</span><p>Use information the track team can recognize on event day.</p></div>
+      <div class="vendor-form-section-head public">
+        <span>Driver profile</span>
+        <p id="driver-identity-privacy"><strong>Other drivers see only your username.</strong> Your full name, email address, and phone number are private. Authorized track staff can access the details they need for event operations.</p>
+      </div>
       <div class="form-grid two-col">
-        <label>Full Name {{ form.full_name(placeholder='Alex Morgan', autocomplete='name') }}</label>
-        <label>Username {{ form.username(placeholder='alexmorgan', autocomplete='username') }}</label>
-        <label>Email {{ form.email(placeholder='alex@example.com', autocomplete='email') }}</label>
-        <label>Phone {{ form.phone(placeholder='(555) 555-5555', autocomplete='tel') }}</label>
+        <label>Full Name {{ form.full_name(placeholder='Alex Morgan', autocomplete='name', aria_describedby='driver-identity-privacy') }}</label>
+        <label>Username {{ form.username(placeholder='alexmorgan', autocomplete='username', aria_describedby='driver-identity-privacy') }}</label>
+        <label>Email {{ form.email(placeholder='alex@example.com', autocomplete='email', aria_describedby='driver-identity-privacy') }}</label>
+        <label>Phone {{ form.phone(placeholder='(555) 555-5555', autocomplete='tel', aria_describedby='driver-identity-privacy') }}</label>
       </div>
       {% for field in [form.full_name, form.username, form.email, form.phone] %}
         {% for error in field.errors %}<small class="field-error">{{ field.label.text }}: {{ error }}</small>{% endfor %}

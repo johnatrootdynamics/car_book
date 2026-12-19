@@ -29,7 +29,7 @@
       {% if viewing_older %}<a class="community-latest-link" href="{{ url_for('user.community', _anchor='feed') }}"><i class="bi bi-arrow-up" aria-hidden="true"></i> Back to latest posts</a>{% endif %}
 
       {% for post in posts %}
-        {% set author_handle = post.author.username or ('driver' ~ post.author.id) %}
+        {% set author_handle = post.author.public_username %}
         {% set post_author_image = asset_url(post.author.profile_image_url) if post.author.profile_image_url else None %}
         <article class="community-post" id="post-{{ post.id }}" data-post-id="{{ post.id }}">
           <header class="community-post-head">
@@ -51,10 +51,10 @@
               <div class="community-run-drivers" aria-label="Drivers in Run #{{ post.track_run.id }}">
                 {% for participant in post.track_run.participants %}
                   {% set driver_image = asset_url(participant.driver.profile_image_url) if participant.driver.profile_image_url else None %}
-                  {% set driver_name = ((participant.driver.first_name or '') ~ ' ' ~ (participant.driver.last_name or ''))|trim %}
+                  {% set driver_username = participant.driver.public_username %}
                   <div class="community-run-driver">
-                    {% if driver_image %}<img src="{{ driver_image }}" alt="">{% else %}<span class="community-run-driver-avatar">{{ (participant.driver.first_name or participant.driver.username or 'D')[0]|upper }}{{ (participant.driver.last_name or '')[0]|upper }}</span>{% endif %}
-                    <div><strong>{{ driver_name or ('@' ~ participant.driver.username) }}</strong><span>{{ participant.car.car_year }} {{ participant.car.make }} {{ participant.car.model }}</span></div>
+                    {% if driver_image %}<img src="{{ driver_image }}" alt="">{% else %}<span class="community-run-driver-avatar" aria-hidden="true">{{ driver_username[:2]|upper }}</span>{% endif %}
+                    <div><strong>@{{ driver_username }}</strong><span>{{ participant.car.car_year }} {{ participant.car.make }} {{ participant.car.model }}</span></div>
                   </div>
                 {% endfor %}
               </div>

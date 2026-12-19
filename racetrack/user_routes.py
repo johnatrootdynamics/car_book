@@ -6,7 +6,7 @@ from io import BytesIO
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
-from flask import Blueprint, Response, abort, current_app, flash, jsonify, redirect, render_template, request, send_file, session, url_for
+from flask import Blueprint, Response, abort, current_app, flash, jsonify, make_response, redirect, render_template, request, send_file, session, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import func, or_
 from sqlalchemy.exc import IntegrityError
@@ -2142,6 +2142,12 @@ def checkout_coupon_preview():
     return response
 
 
+def _remember_guest_receipt(order):
+    if order.user_id is None and order.vendor_id is None:
+        receipt_ids = session.get("spectator_receipt_ids", [])
+        session["spectator_receipt_ids"] = [*receipt_ids, order.id][-10:]
+
+
 @user_bp.route("/spectator/checkout", methods=["GET", "POST"])
 def spectator_checkout():
     cart = _get_or_create_spectator_cart()
@@ -2290,6 +2296,7 @@ def spectator_checkout():
             )
             order.provider_session_id = checkout_session.id
             db.session.commit()
+            _remember_guest_receipt(order)
             return redirect(checkout_session.url)
 
         if provider == "stripe" and subtotal_cents > 0:
@@ -2318,6 +2325,7 @@ def spectator_checkout():
                 )
                 order.provider_session_id = paypal_order["id"]
                 db.session.commit()
+                _remember_guest_receipt(order)
                 return redirect(approve_url)
             except PayPalError:
                 current_app.logger.exception("PayPal spectator checkout creation failed")
@@ -2358,6 +2366,7 @@ def spectator_checkout():
             )
             db.session.delete(item)
         db.session.commit()
+        _remember_guest_receipt(order)
         _safe_send_email(send_spectator_order_receipt, order)
         flash(f"Order {order.order_number} recorded successfully.", "success")
         return redirect(url_for("user.spectator_order_success", order_id=order.id))
@@ -2377,14 +2386,21 @@ def spectator_checkout():
 @user_bp.route("/spectator/order/<int:order_id>")
 def spectator_order_success(order_id):
     order = SpectatorOrder.query.get_or_404(order_id)
-    if order.vendor_id and (
-        not current_user.is_authenticated
-        or getattr(current_user, "account_type", None) != "vendor"
-        or current_user.id != order.vendor_id
-    ):
-        return "Order not found", 404
+    account_type = getattr(current_user, "account_type", None)
+    if order.vendor_id is not None:
+        can_view = account_type == "vendor" and current_user.id == order.vendor_id
+    elif order.user_id is not None:
+        can_view = account_type == "user" and current_user.id == order.user_id
+    else:
+        can_view = order.id in session.get("spectator_receipt_ids", [])
+    if not can_view:
+        abort(404)
+
     items = SpectatorOrderItem.query.filter_by(order_id=order.id).all()
-    return render_template("user/spectator_order_success.html", order=order, items=items, money=_money)
+    response = make_response(render_template("user/spectator_order_success.html", order=order, items=items, money=_money))
+    response.cache_control.private = True
+    response.cache_control.no_store = True
+    return response
 
 
 @user_bp.route("/payments/stripe/webhook", methods=["POST"])

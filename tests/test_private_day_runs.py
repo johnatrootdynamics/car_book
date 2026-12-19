@@ -36,6 +36,8 @@ class PrivateDayRunsTest(unittest.TestCase):
             today = rental_today()
             demo = create_demo_track(today=today)
             owner, guest, visitor = User.query.order_by(User.id).limit(3).all()
+            self.owner_handle = f"@{owner.public_username}"
+            self.owner_name = f"{owner.first_name} {owner.last_name}"
             car = Car.query.filter_by(user_id=owner.id).first()
             guest_car = Car.query.filter_by(user_id=guest.id).first()
             # Use a dedicated track so no demo sessions compete for scanner observations.
@@ -234,6 +236,8 @@ class PrivateDayRunsTest(unittest.TestCase):
         live = self.client.get(self.private_day + "/live", headers=self.headers["guest"]).json["live"]
         self.assertEqual((live["count"], live["active_run"]["id"]), (1, run_id))
         self.assertIsNone(live["cars"][0]["scanner"])
+        self.assertEqual(live["cars"][0]["driver"], self.owner_handle)
+        self.assertEqual(live["active_run"]["participants"][0]["driver"], self.owner_handle)
 
         exited = self.client.post(scan, headers=self.devices["exit"], json={
             "observations": [{"event_id": "private-exit", "epc": "123ABC",
@@ -254,6 +258,7 @@ class PrivateDayRunsTest(unittest.TestCase):
             history = self.client.get(self.private_day + "/history", headers=self.headers["owner"]).json["history"]
         run = history["runs"][0]
         self.assertEqual((run["id"], run["status"], run["videos"][0]["status"]), (run_id, "completed", "ready"))
+        self.assertEqual(run["participants"][0]["driver"], self.owner_handle)
         self.assertEqual(run["videos"][0]["url"], "https://storage.example.test/replay")
         self.assertEqual(self.client.post(f"/api/v1/mobile/driver/runs/{run_id}/share",
                                           headers=self.headers["owner"]).json["error"], "private_run")
@@ -267,4 +272,6 @@ class PrivateDayRunsTest(unittest.TestCase):
         self.browser_login("guest")
         page = self.client.get(self.web_day, base_url=self.origin)
         self.assertIn(b"Track cameras", page.data)
+        self.assertIn(self.owner_handle.encode(), page.data)
+        self.assertNotIn(self.owner_name.encode(), page.data)
         self.assertNotIn(b"Share to My feed", page.data)
