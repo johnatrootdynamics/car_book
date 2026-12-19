@@ -98,7 +98,7 @@ from .services.rental_service import (
     publish_rental_availability,
     rental_month_context,
 )
-from .services.run_service import expire_stale_track_states
+from .services.run_service import AUTO_EXIT_SECONDS, expire_stale_track_states
 from .services.ticket_service import ensure_order_ticket_codes, normalize_ticket_code
 from .services.track_logo_service import InvalidTrackLogo, TrackLogoStorageError, store_track_logo
 from .services.waiver_service import (
@@ -418,6 +418,7 @@ def live_track(event_id):
     event = Event.query.filter_by(id=event_id, track_id=active_track_id()).first_or_404()
     return render_template(
         "employee/live_track.html", event=event, event_is_past=event_has_ended(event),
+        auto_exit_seconds=AUTO_EXIT_SECONDS,
         track_time_zone=track_timezone().key,
     )
 

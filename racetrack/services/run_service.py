@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 from ..models import Event, SocialPost, TrackCarStatus, TrackRun, TrackRunParticipant, db
 
 
-AUTO_EXIT_SECONDS = 20
+AUTO_EXIT_SECONDS = 55
 
 
 def visible_community_run_posts():
@@ -16,7 +16,7 @@ def expire_stale_track_states(track_id, timeout_seconds=AUTO_EXIT_SECONDS):
     expired_states = TrackCarStatus.query.filter(
         TrackCarStatus.track_id == track_id,
         TrackCarStatus.is_on_track.is_(True),
-        TrackCarStatus.changed_at < timeout_at,
+        TrackCarStatus.changed_at <= timeout_at,
     ).all()
     if not expired_states:
         return 0
