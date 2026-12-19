@@ -1,7 +1,7 @@
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useVideoPlayer, VideoView } from 'expo-video';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { NativeDateTimeField } from '@/components/planning';
@@ -39,9 +39,11 @@ type RunParticipant = {
   driver: string; driver_initials: string; driver_image_url?: string | null;
   car_image_url?: string | null; entered_at: string; exited_at?: string | null;
 };
+type RunVote = 1 | -1;
+type RunVotes = { up: number; down: number; mine?: RunVote | null };
 type Run = {
   id: number; status?: string; started_at: string; ended_at?: string | null;
-  participants: RunParticipant[]; votes?: { up: number; down: number };
+  participants: RunParticipant[]; votes?: RunVotes;
   videos?: { id: number; name: string; source_key: string; status: string; url?: string | null }[];
 };
 type LiveCar = RunParticipant & { run_id?: number | null; scanner?: string | null; eligible: boolean; eligibility_reason?: string | null };
@@ -51,7 +53,7 @@ type OperationData = {
   participants?: Participant[];
   schedule?: { start_time?: string | null; end_time?: string | null; classes: string[]; can_edit: boolean; slots: Slot[] };
   lanes?: Lane[];
-  live?: { count: number; cars: LiveCar[]; runs: Run[]; active_run?: Run | null };
+  live?: { count: number; cars: LiveCar[]; runs: Run[]; active_run?: Run | null; active_runs?: Run[]; voting_enabled?: boolean };
   history?: { runs: Run[] };
   analytics?: { total_signups: number; checked_in: number; signup_trend: { day: string; count: number }[]; class_counts: { class_code: string; count: number }[] };
 };
@@ -368,9 +370,61 @@ function LanesPanel({ eventId, data, onData }: PanelProps) {
   </>;
 }
 
+function LiveRunVoting({ eventId, runId, votes }: { eventId: number; runId: number; votes?: RunVotes }) {
+  const { api } = useAuth();
+  const submitting = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [receipt, setReceipt] = useState<RunVotes>();
+  const score = votes?.mine ? votes : receipt ?? votes;
+  const mine = score?.mine;
+
+  async function submit(vote: RunVote) {
+    if (submitting.current || mine) return;
+    submitting.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      const result = await api<{ votes: RunVotes }>(`/driver/events/${eventId}/runs/${runId}/vote`, {
+        method: 'POST', body: JSON.stringify({ vote }),
+      });
+      setReceipt(result.votes);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Unable to record your vote.');
+    } finally {
+      submitting.current = false;
+      setBusy(false);
+    }
+  }
+
+  return <View style={styles.votePanel} accessibilityLiveRegion="polite">
+    {mine ? <Text style={ui.body}>You voted {mine === 1 ? 'thumbs up' : 'thumbs down'}</Text> : null}
+    <View style={styles.voteLine}>
+      {([1, -1] as const).map(vote => {
+        const label = vote === 1 ? 'Thumbs up' : 'Thumbs down';
+        const total = (vote === 1 ? score?.up : score?.down) ?? 0;
+        return <Pressable
+          key={vote}
+          style={[styles.voteAction, mine === vote && styles.voteSelected]}
+          accessibilityRole="button"
+          accessibilityLabel={`${label}, Run ${runId}, ${total} ${total === 1 ? 'vote' : 'votes'}`}
+          accessibilityState={{ disabled: busy || !!mine, selected: mine === vote }}
+          disabled={busy || !!mine}
+          onPress={() => void submit(vote)}
+        >
+          <Text style={vote === 1 ? styles.voteUp : styles.voteDown}>{vote === 1 ? '👍' : '👎'} {label} · {total}</Text>
+        </Pressable>;
+      })}
+    </View>
+    {busy ? <Text style={ui.body}>Submitting vote…</Text> : null}
+    {error && !mine ? <Notice tone="error" text={error} /> : null}
+  </View>;
+}
+
 function LivePanel({ data }: { data: OperationData }) {
   const live = data.live!;
   const [video, setVideo] = useState<{ url: string; title: string } | null>(null);
+  const activeRuns = new Map((live.active_runs ?? (live.active_run ? [live.active_run] : [])).map(run => [run.id, run]));
   const carsByRun = new Map<number | null, LiveCar[]>();
   for (const car of live.cars) {
     const runId = car.run_id === undefined ? live.active_run?.id ?? null : car.run_id;
@@ -392,6 +446,9 @@ function LivePanel({ data }: { data: OperationData }) {
           {!car.eligible ? <Text style={styles.warningText}>⚠ {car.eligibility_reason || 'Not eligible for track entry'}</Text> : null}
         </View>
       </Card>)}
+      {live.voting_enabled && runId != null && activeRuns.has(runId)
+        ? <LiveRunVoting eventId={data.event.id} runId={runId} votes={activeRuns.get(runId)?.votes} />
+        : null}
     </View>) : <Empty title="Track is clear" detail="Activated cars appear here as soon as they enter." />}
     <SectionTitle title="Previous runs" />
     {live.runs.length ? live.runs.map((run, index) => <RunCard key={run.id} run={run} number={live.runs.length - index} compact onVideo={(url, title) => setVideo({ url, title })} />) : <Empty title="No completed runs" detail="Completed sessions will appear here automatically." />}
@@ -484,6 +541,9 @@ const styles = StyleSheet.create({
   windowCard: { backgroundColor: palette.navy }, smallCaps: { color: palette.accent, fontSize: 10, fontWeight: '900', letterSpacing: 1 }, windowTime: { color: 'white', fontSize: 24, fontWeight: '900', marginVertical: 5 }, classCard: { gap: 10 }, slotCount: { color: palette.muted, fontSize: 12, fontWeight: '800' }, slotRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingTop: 11, borderTopWidth: 1, borderTopColor: palette.line }, slotTime: { color: palette.ink, fontWeight: '900' }, inlineActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 15 },
   laneCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 }, laneNumber: { width: 34, height: 34, borderRadius: 11, backgroundColor: palette.navy, alignItems: 'center', justifyContent: 'center' }, laneNumberText: { color: 'white', fontWeight: '900' },
   liveCount: { minHeight: 122, backgroundColor: palette.navy, alignItems: 'center', justifyContent: 'center' }, liveNumber: { color: 'white', fontSize: 45, fontWeight: '900' }, liveLabel: { color: palette.muted, fontWeight: '800' }, liveDot: { position: 'absolute', top: 15, right: 15, width: 10, height: 10, borderRadius: 5, backgroundColor: '#12B76A' }, liveCar: { flexDirection: 'row', alignItems: 'center', gap: 12 }, warningCard: { borderColor: '#FDA29B', backgroundColor: palette.redSoft }, warningText: { color: palette.red, fontSize: 12, fontWeight: '800', marginTop: 5 },
+  votePanel: { gap: 6, paddingBottom: 8 },
+  voteAction: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: palette.line, alignItems: 'center', justifyContent: 'center', padding: 6 },
+  voteSelected: { borderColor: palette.accent, backgroundColor: palette.accentSoft },
   historySummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, historyCount: { color: palette.accent, fontSize: 18, fontWeight: '900' }, runCard: { gap: 12 }, runTime: { color: palette.ink, fontSize: 16, fontWeight: '900', marginTop: 3 }, voteLine: { flexDirection: 'row', gap: 14 }, voteUp: { color: palette.green, fontWeight: '900' }, voteDown: { color: palette.red, fontWeight: '900' }, videoButton: { minHeight: 48, borderRadius: 13, paddingHorizontal: 13, backgroundColor: palette.accentSoft, flexDirection: 'row', alignItems: 'center', gap: 9 }, videoText: { color: palette.accent, fontWeight: '900' }, videoStatus: { color: palette.muted, fontSize: 12, textTransform: 'capitalize' }, runDrivers: { borderTopWidth: 1, borderTopColor: palette.line }, runDriver: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 11 }, driverName: { color: palette.ink, fontSize: 14, fontWeight: '900' }, driverCar: { color: palette.muted, fontSize: 12, marginTop: 1 }, driverTimes: { color: palette.muted, fontSize: 10, marginTop: 2 },
   videoModal: { flex: 1, backgroundColor: '#0B1220', paddingTop: 64, paddingHorizontal: 18, paddingBottom: 34, gap: 22 }, videoTitle: { color: 'white', flex: 1, fontSize: 17, fontWeight: '900' }, video: { flex: 1, width: '100%', backgroundColor: 'black', borderRadius: 18 },
   chartCard: { gap: 16 }, barRow: { gap: 7 }, barLabel: { color: palette.ink, fontWeight: '800' }, barValue: { color: palette.accent, fontWeight: '900' }, barTrack: { height: 10, borderRadius: 99, overflow: 'hidden', backgroundColor: palette.surfaceRaised }, barFill: { height: '100%', borderRadius: 99, backgroundColor: palette.primary },

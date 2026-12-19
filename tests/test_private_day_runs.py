@@ -88,6 +88,45 @@ class PrivateDayRunsTest(unittest.TestCase):
         with self.client.session_transaction(base_url=self.origin) as session:
             session.update(self.sessions[role])
 
+    def test_mobile_active_run_voting_uses_event_setting_and_one_vote_per_run(self):
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            now = datetime.utcnow()
+            first = TrackRun(track_id=event.track_id, event_id=event.id, status="active", started_at=now)
+            second = TrackRun(track_id=event.track_id, event_id=event.id, status="active", started_at=now)
+            db.session.add_all([first, second])
+            db.session.commit()
+            first_id, second_id = first.id, second.id
+
+        def vote(run_id, value, role="owner"):
+            return self.client.post(f"/api/v1/mobile/driver/events/{self.event_id}/runs/{run_id}/vote",
+                                    headers=self.headers[role], json={"vote": value})
+
+        self.assertEqual(vote(first_id, 1).status_code, 403)
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            event.run_voting_enabled = True
+            db.session.commit()
+        self.assertEqual(vote(first_id, 1, role="visitor").status_code, 403)
+        self.assertEqual(vote(first_id, True).status_code, 400)
+        self.assertEqual(vote(first_id, 1).json["votes"], {"up": 1, "down": 0, "mine": 1})
+
+        self.browser_login("owner")
+        live_page = self.client.get(self.web_day, base_url=self.origin)
+        token = PageMarkup(live_page.get_data(as_text=True)).csrf_token
+        duplicate = self.client.post(f"/user/events/{self.event_id}/runs/{first_id}/vote",
+                                     base_url=self.origin, data={"csrf_token": token, "vote": -1},
+                                     headers={"Referer": self.origin + self.web_day,
+                                              "X-Requested-With": "XMLHttpRequest"})
+        self.assertEqual(duplicate.json["message"], "You already rated this run.")
+        self.assertEqual(vote(first_id, -1).status_code, 409)
+        self.assertEqual(vote(second_id, -1).json["votes"], {"up": 0, "down": 1, "mine": -1})
+        live = self.client.get(f"/api/v1/mobile/driver/events/{self.event_id}/live",
+                               headers=self.headers["owner"]).json["live"]
+        self.assertTrue(live["voting_enabled"])
+        self.assertEqual({run["id"]: run["votes"]["mine"] for run in live["active_runs"]},
+                         {first_id: 1, second_id: -1})
+
     def test_entrance_groups_distinct_cars_and_overlapping_runs_close_independently(self):
         with self.app.app_context():
             event = db.session.get(Event, self.event_id)

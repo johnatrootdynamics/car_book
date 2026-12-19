@@ -123,6 +123,7 @@ from .services.event_access_service import (
 )
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import active_run_ids, expire_stale_track_states, visible_community_run_posts
+from .services.run_vote_service import record_run_vote, run_vote_summary
 from .services.rental_calendar_service import (
     RentalScheduleApprovalRequired, create_private_opening, customer_rental_slots, lock_rental_track,
     office_rental_booking, prepare_public_event_date, refresh_rental_calendar, rental_date, reopen_rental_dates,
@@ -3146,6 +3147,24 @@ def driver_event_runs(event_id, view):
     return response
 
 
+@mobile_api_bp.post("/driver/events/<int:event_id>/runs/<int:run_id>/vote")
+@mobile_login_required("user")
+def driver_event_run_vote(event_id, run_id):
+    from .user_routes import _attendee_can_view_event
+
+    event = db.get_or_404(Event, event_id)
+    user_id = g.mobile_user.id
+    if not _attendee_can_view_event(event, user_id):
+        return _json_error("This event is available to its attendees.", 403, "forbidden")
+    run = TrackRun.query.filter_by(id=run_id, event_id=event.id).first_or_404()
+    body = request.get_json(silent=True)
+    value = body.get("vote") if isinstance(body, dict) else None
+    message, status = record_run_vote(event, run, user_id, value)
+    if status != 200:
+        return _json_error(message, status)
+    return jsonify({"votes": run_vote_summary(run, user_id)})
+
+
 def _registered_waiver_event(event_id, driver_id):
     registration = EventRegistration.query.filter_by(event_id=event_id, user_id=driver_id).first()
     return db.session.get(Event, event_id) if registration else None
@@ -5617,7 +5636,11 @@ def _event_live_payload(event, *, attendee=False):
     active_runs = TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id, status="active").order_by(
         TrackRun.started_at.desc(), TrackRun.id.desc(),
     ).all()
+    voting_enabled = attendee and bool(event.run_voting_enabled)
     active_payloads = [_event_run_payload(run, attendee=attendee) for run in active_runs]
+    if voting_enabled:
+        for run, payload in zip(active_runs, active_payloads):
+            payload["votes"] = run_vote_summary(run, g.mobile_user.id)
     completed_runs = (
         TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id, status="completed")
         .order_by(TrackRun.ended_at.desc(), TrackRun.id.desc())
@@ -5630,6 +5653,7 @@ def _event_live_payload(event, *, attendee=False):
             "count": len(states),
             "active_run": active_payloads[0] if active_payloads else None,
             "active_runs": active_payloads,
+            "voting_enabled": voting_enabled,
             "cars": [
                 {
                     "car_id": state.car_id,
@@ -5661,10 +5685,8 @@ def _event_run_payload(run, *, attendee, include_details=False):
         "participants": [_run_participant_payload(participant, attendee=attendee) for participant in run.participants],
     }
     if include_details:
-        payload["votes"] = {
-            "up": sum(1 for vote in run.votes if vote.vote == 1),
-            "down": sum(1 for vote in run.votes if vote.vote == -1),
-        }
+        score = run_vote_summary(run)
+        payload["votes"] = {"up": score["up"], "down": score["down"]}
         payload["videos"] = [
             {
                 "id": video.id,

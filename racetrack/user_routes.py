@@ -48,7 +48,6 @@ from .models import (
     TrackSubscription,
     TrackRun,
     TrackRunParticipant,
-    TrackRunVote,
     TrackWaiverTemplate,
     User,
     UserBlock,
@@ -115,6 +114,7 @@ from .services.rental_calendar_service import (
 from .services.event_access_service import driver_event_checklist, event_access_for_driver
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states, visible_community_run_posts
+from .services.run_vote_service import record_run_vote, run_vote_summary
 from .services.track_time import format_track_time
 from .services.ticket_service import (
     code_qr_png,
@@ -3049,17 +3049,7 @@ def _attendee_live_context(event):
         .all()
     } if completed_run_ids else set()
     displayed_runs = active_runs + completed_runs
-    vote_summary = {
-        run.id: {
-            "up": sum(1 for vote in run.votes if vote.vote == 1),
-            "down": sum(1 for vote in run.votes if vote.vote == -1),
-            "mine": next(
-                (vote.vote for vote in run.votes if vote.user_id == current_user.id),
-                None,
-            ),
-        }
-        for run in displayed_runs
-    }
+    vote_summary = {run.id: run_vote_summary(run, current_user.id) for run in displayed_runs}
     return {
         "active_runs": active_runs,
         "completed_runs": completed_runs,
@@ -3100,25 +3090,8 @@ def attendee_run_vote(event_id, run_id):
         return "Event access requires a paid ticket.", 403
     run = TrackRun.query.filter_by(id=run_id, event_id=event_id).first_or_404()
     wants_json = request.headers.get("X-Requested-With") == "XMLHttpRequest"
-    message = ""
-    category = "error"
-    if not event.run_voting_enabled:
-        message = "Run voting is currently disabled for this event."
-    elif TrackRunVote.query.filter_by(run_id=run.id, user_id=current_user.id).first():
-        message = "You already rated this run."
-    else:
-        vote_value = request.form.get("vote", type=int)
-        if vote_value not in {-1, 1}:
-            message = "Choose thumbs up or thumbs down."
-        else:
-            db.session.add(TrackRunVote(run_id=run.id, user_id=current_user.id, vote=vote_value))
-            try:
-                db.session.commit()
-                message = "Your run rating was recorded."
-                category = "success"
-            except IntegrityError:
-                db.session.rollback()
-                message = "You already rated this run."
+    message, status = record_run_vote(event, run, current_user.id, request.form.get("vote", type=int))
+    category = "success" if status == 200 else "error"
 
     if wants_json:
         live_context = _attendee_live_context(event)
