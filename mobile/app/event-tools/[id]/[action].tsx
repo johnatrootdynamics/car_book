@@ -400,25 +400,32 @@ function LiveRunVoting({ eventId, runId, votes }: { eventId: number; runId: numb
   }
 
   return <View style={styles.votePanel} accessibilityLiveRegion="polite">
-    {mine ? <Text style={ui.body}>You voted {mine === 1 ? 'thumbs up' : 'thumbs down'}</Text> : null}
     <View style={styles.voteLine}>
       {([1, -1] as const).map(vote => {
         const label = vote === 1 ? 'Thumbs up' : 'Thumbs down';
         const total = (vote === 1 ? score?.up : score?.down) ?? 0;
+        const selected = mine === vote;
         return <Pressable
           key={vote}
-          style={[styles.voteAction, mine === vote && styles.voteSelected]}
+          style={[styles.voteAction, selected && styles.voteSelected, busy && styles.votePending]}
           accessibilityRole="button"
-          accessibilityLabel={`${label}, Run ${runId}, ${total} ${total === 1 ? 'vote' : 'votes'}`}
-          accessibilityState={{ disabled: busy || !!mine, selected: mine === vote }}
+          accessibilityLabel={`${label}, Run ${runId}${mine ? `, ${total} ${total === 1 ? 'vote' : 'votes'}` : ''}`}
+          accessibilityState={{ busy, disabled: busy || !!mine, selected }}
           disabled={busy || !!mine}
           onPress={() => void submit(vote)}
         >
-          <Text style={vote === 1 ? styles.voteUp : styles.voteDown}>{vote === 1 ? '👍' : '👎'} {label} · {total}</Text>
+          <SymbolView
+            name={vote === 1
+              ? { ios: selected ? 'hand.thumbsup.fill' : 'hand.thumbsup', android: 'thumb_up', web: 'thumb_up' }
+              : { ios: selected ? 'hand.thumbsdown.fill' : 'hand.thumbsdown', android: 'thumb_down', web: 'thumb_down' }}
+            tintColor={selected ? palette.accent : palette.ink}
+            size={20}
+            accessible={false}
+          />
+          {mine ? <Text style={vote === 1 ? styles.voteUp : styles.voteDown}>{total}</Text> : null}
         </Pressable>;
       })}
     </View>
-    {busy ? <Text style={ui.body}>Submitting vote…</Text> : null}
     {error && !mine ? <Notice tone="error" text={error} /> : null}
   </View>;
 }
@@ -637,8 +644,9 @@ const styles = StyleSheet.create({
   votePanel: { gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: palette.line },
   liveCarPhoto: { width: 88, height: 62, borderRadius: 10, overflow: 'hidden', backgroundColor: palette.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
   liveCarPhotoImage: { width: '100%', height: '100%' },
-  voteAction: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: palette.line, alignItems: 'center', justifyContent: 'center', padding: 6 },
+  voteAction: { minWidth: 44, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: palette.line, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
   voteSelected: { borderColor: palette.accent, backgroundColor: palette.accentSoft },
+  votePending: { opacity: 0.58 },
   historySummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, historyCount: { color: palette.accent, fontSize: 18, fontWeight: '900' }, runCard: { gap: 8 },
   runHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   runHeading: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 9, rowGap: 2 },
