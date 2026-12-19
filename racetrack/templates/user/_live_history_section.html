@@ -14,7 +14,7 @@
       <details class="audience-history-row" id="run-{{ run.id }}" {% if loop.first %}open{% endif %}>
         <summary class="audience-history-summary">
           <span class="audience-history-run-number"><small>Run</small><strong>#{{ run.id }}</strong></span>
-          <span class="audience-history-time"><small>Time</small><strong>{{ run.started_at.strftime('%-I:%M %p') }}{% if run.ended_at %}–{{ run.ended_at.strftime('%-I:%M %p') }}{% endif %}</strong></span>
+          <span class="audience-history-time"><small>Time</small><strong>{% if run.ended_at %}{{ run.started_at|track_time('%-I:%M %p') }}–{{ run.ended_at|track_time('%-I:%M %p %Z') }}{% else %}{{ run.started_at|track_time('%-I:%M %p %Z') }}{% endif %}</strong></span>
           <span class="audience-history-field"><small>Field</small><strong>{{ run.participants|length }} {{ 'driver' if run.participants|length == 1 else 'drivers' }}</strong></span>
           <span class="audience-history-votes" data-run-id="{{ run.id }}"><i class="bi bi-hand-thumbs-up" aria-hidden="true"></i> <span>{{ (score.up or 0) + (score.down or 0) }}</span></span>
           <i class="bi bi-chevron-down audience-history-chevron" aria-hidden="true"></i>

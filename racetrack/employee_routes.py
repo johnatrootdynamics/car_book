@@ -87,6 +87,7 @@ from .services.rental_calendar_service import (
     refresh_rental_calendar, rental_date, reopen_rental_dates,
     rental_policy_payload, rental_today, reschedule_private_day, save_rental_override, save_rental_policy, save_rental_schedule,
 )
+from .services.track_time import event_has_ended, track_now, track_timezone
 from .services.rental_operations_service import can_refund_rental, notify_private_day_move, refund_private_day
 from .services.rental_service import (
     MAX_RENTAL_BATCH_DAYS,
@@ -301,7 +302,7 @@ def scanners():
         return guard
     track_id = active_track_id()
     devices = ScannerDevice.query.filter_by(track_id=track_id, status="active").order_by(ScannerDevice.name.asc()).all()
-    return render_template("employee/scanners.html", devices=devices)
+    return render_template("employee/scanners.html", devices=devices, track_time_zone=track_timezone().key)
 
 
 @employee_bp.post("/scanners/register")
@@ -415,7 +416,10 @@ def live_track(event_id):
     if guard:
         return guard
     event = Event.query.filter_by(id=event_id, track_id=active_track_id()).first_or_404()
-    return render_template("employee/live_track.html", event=event, today=date.today())
+    return render_template(
+        "employee/live_track.html", event=event, event_is_past=event_has_ended(event),
+        track_time_zone=track_timezone().key,
+    )
 
 
 @employee_bp.route("/cameras")
@@ -491,7 +495,7 @@ def run_history(event_id):
         track_id=active_track_id(), event_id=event.id
     ).order_by(TrackRun.started_at.asc()).all()
     return render_template(
-        "employee/run_history.html", event=event, runs=runs, today=date.today(),
+        "employee/run_history.html", event=event, runs=runs, event_is_past=event_has_ended(event),
     )
 
 
@@ -527,7 +531,7 @@ def live_track_data(event_id):
     completed_runs = TrackRun.query.filter_by(
         track_id=active_track_id(), event_id=event.id, status="completed"
     ).order_by(TrackRun.ended_at.desc()).limit(12).all()
-    return jsonify(count=len(states), cars=[{
+    return jsonify(count=len(states), event_is_past=event_has_ended(event), cars=[{
         "car_id": state.car_id,
         "car": f"{state.car.car_year} {state.car.make} {state.car.model}",
         "color": state.car.color,
@@ -747,23 +751,14 @@ def events_index():
         return guard
     track = Track.query.get_or_404(active_track_id())
     refresh_rental_calendar(track.id)
-    today = rental_today()
-    upcoming_events = (
-        Event.query.filter(
-            Event.track_id == active_track_id(),
-            Event.event_date >= today,
-        )
-        .order_by(Event.event_date.asc())
-        .all()
-    )
-    past_events = (
-        Event.query.filter(
-            Event.track_id == active_track_id(),
-            Event.event_date < today,
-        )
-        .order_by(Event.event_date.desc())
-        .all()
-    )
+    now = track_now()
+    today = now.date()
+    track_events = Event.query.filter_by(track_id=track.id).order_by(Event.event_date, Event.event_start_time, Event.id)
+    upcoming_events, past_events = [], []
+    for event in track_events:
+        destination = past_events if event_has_ended(event, now=now) else upcoming_events
+        destination.append(event)
+    past_events.reverse()
     signup_counts_raw = (
         db.session.query(EventRegistration.event_id, func.count(EventRegistration.id))
         .join(Event, Event.id == EventRegistration.event_id)
@@ -2685,6 +2680,7 @@ def event_detail(event_id):
             EventLineupLane.sort_order.asc(), EventLineupLane.id.asc()
         ).all()
 
+    now = track_now()
     return render_template(
         "employee/event_detail.html",
         event=event,
@@ -2709,8 +2705,9 @@ def event_detail(event_id):
         class_slots=class_slots,
         lineup_lanes=lineup_lanes,
         class_options=class_options,
-        today=date.today(),
-        gate_today=rental_today(),
+        today=now.date(),
+        gate_today=now.date(),
+        event_is_past=event_has_ended(event, now=now),
     )
 
 

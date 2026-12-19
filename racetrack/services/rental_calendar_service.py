@@ -1,9 +1,5 @@
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
-from flask import current_app
-
 from ..models import (
     Event, EventRegistration, PrivateRentalBooking, PrivateRentalDateChange, PrivateRentalDateOverride,
     PrivateRentalInvitation, PrivateRentalPolicy, PrivateRentalSlot, Track, User, db,
@@ -12,6 +8,7 @@ from .rental_service import (
     MAX_RENTAL_BATCH_DAYS, RentalInviteError, _event_overlaps_window, active_bookings_by_slot,
     rental_month_context, stage_rental_availability,
 )
+from .track_time import track_now
 
 
 class RentalScheduleApprovalRequired(RentalInviteError):
@@ -22,11 +19,7 @@ class RentalScheduleApprovalRequired(RentalInviteError):
 
 
 def rental_today():
-    try:
-        timezone = ZoneInfo(current_app.config.get("TRACK_TIMEZONE") or "America/New_York")
-    except ZoneInfoNotFoundError:
-        timezone = ZoneInfo("UTC")
-    return datetime.now(timezone).date()
+    return track_now().date()
 
 
 def rental_date(value, *, max_days=366):

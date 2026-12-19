@@ -115,6 +115,7 @@ from .services.rental_calendar_service import (
 from .services.event_access_service import event_access_for_driver
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states, visible_community_run_posts
+from .services.track_time import format_track_time
 from .services.ticket_service import (
     code_qr_png,
     ensure_order_ticket_codes,
@@ -133,6 +134,7 @@ except Exception:  # pragma: no cover
 
 
 user_bp = Blueprint("user", __name__, url_prefix="/user")
+user_bp.add_app_template_filter(format_track_time, "track_time")
 
 
 @user_bp.route("/tickets/<code>/wallet/apple")

@@ -1,15 +1,16 @@
 """Private days use the track's standard scanner and camera workflow."""
 
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from racetrack import csrf
 from racetrack.camera_api import _serializer, camera_api_bp
 from racetrack.employee_routes import employee_bp
 from racetrack.mobile_api import _access_token, mobile_api_bp
 from racetrack.models import (
-    CameraDevice, Car, Event, EventRegistration, Inspection, PrivateRentalBooking, PrivateRentalSlot,
+    CameraDevice, Car, Employee, Event, EventRegistration, Inspection, PrivateRentalBooking, PrivateRentalSlot,
     RfidTag, ScannerDevice, SocialPost, Track, TrackRun, User, db,
 )
 from racetrack.scanner_api import _token_serializer, scanner_api_bp
@@ -116,6 +117,61 @@ class PrivateDayRunsTest(unittest.TestCase):
         page = self.client.get(self.web_day, base_url=self.origin)
         self.assertIn(b"Web edit", page.data)
         self.assertNotIn(b"Edit private day", page.data)
+
+    def test_night_runs_use_the_same_track_time_and_report_denied_scans(self):
+        event_day = date(2026, 12, 18)
+        started_at = datetime(2026, 12, 19, 2, 43, 21)
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            event.event_date = event_day
+            event.event_start_time, event.event_end_time = time.min, time(23, 30)
+            guest_registration = EventRegistration.query.filter(
+                EventRegistration.event_id == event.id,
+                EventRegistration.user_id != event.private_owner_user_id,
+            ).one()
+            db.session.add(RfidTag(epc="BEEF02", public_serial="UNINSPECTED", activation_code_hash="test",
+                                   car_id=guest_registration.car_id, status="active"))
+            run = TrackRun(track_id=event.track_id, event_id=event.id, status="completed",
+                           started_at=started_at, ended_at=started_at + timedelta(seconds=20))
+            db.session.add(run)
+            office = Employee.query.filter_by(role="office_staff").first()
+            office.track_id = event.track_id
+            db.session.commit()
+            run_id = run.id
+            staff_session = {"_user_id": office.get_id(), "credential_version": credential_fingerprint(office)}
+
+        observation = self.client.post("/api/v1/scanners/observations", headers=self.devices["entry"], json={
+            "event_id": "uninspected-entry", "epc": "BEEF02", "observed_at": "2026-12-19T02:53:57Z",
+        })
+        self.assertEqual(observation.json["results"][0]["status"], "denied")
+        self.assertEqual(observation.json["results"][0]["reason"], "Event inspection has not been passed")
+
+        self.browser_login("owner")
+        driver_page = self.client.get(self.web_day, base_url=self.origin)
+        self.assertIn(b"9:43 PM\xe2\x80\x939:43 PM EST", driver_page.data)
+        self.assertNotIn(b"2:43 AM", driver_page.data)
+        with self.client.session_transaction(base_url=self.origin) as session:
+            session.update(staff_session)
+        eastern = ZoneInfo("America/New_York")
+        before_end = datetime(2026, 12, 18, 21, 59, tzinfo=eastern)
+        with patch("racetrack.services.track_time.track_now", return_value=before_end):
+            history = self.client.get(f"/employee/events/{self.event_id}/run-history", base_url=self.origin)
+            staff_live = self.client.get(f"/employee/events/{self.event_id}/live-track", base_url=self.origin)
+            live_data = self.client.get(f"/employee/events/{self.event_id}/live-track/data", base_url=self.origin)
+        self.assertIn(f"Run #{run_id}".encode(), history.data)
+        self.assertIn(b"9:43:21 PM", history.data)
+        self.assertNotIn(b"2:43:21 AM", history.data)
+        self.assertIn(b"data-live-event-status>Event</span>", staff_live.data)
+        self.assertIn(b'timeZone: "America/New_York"', staff_live.data)
+        scanner_feed = self.client.get("/employee/scanners/data", base_url=self.origin).json["observations"]
+        self.assertEqual(scanner_feed[0]["reason"], "Event inspection has not been passed")
+        self.assertEqual(live_data.json["count"], 0)
+        self.assertFalse(live_data.json["event_is_past"])
+        with patch("racetrack.services.track_time.track_now", return_value=before_end.replace(hour=23, minute=31)):
+            staff_live = self.client.get(f"/employee/events/{self.event_id}/live-track", base_url=self.origin)
+            live_data = self.client.get(f"/employee/events/{self.event_id}/live-track/data", base_url=self.origin)
+        self.assertIn(b"data-live-event-status>Past event</span>", staff_live.data)
+        self.assertTrue(live_data.json["event_is_past"])
 
     @patch("racetrack.camera_api.build_presigned_upload_url", return_value="https://storage.example.test/upload")
     def test_rfid_and_camera_create_a_private_run_visible_to_attendees(self, _upload):

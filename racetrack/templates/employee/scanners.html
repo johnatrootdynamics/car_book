@@ -51,7 +51,7 @@
             <strong>{{ device.name }}</strong>
             <small>{{ zone[1] if zone else 'Unassigned' }}</small>
             <span class="scanner-device-state {{ 'online' if device.reader_connected else 'offline' }}"><i></i>{{ 'Reader connected' if device.reader_connected else 'Reader offline' }}</span>
-            <small>{% if device.last_seen_at %}Last seen {{ device.last_seen_at.strftime('%b %-d, %-I:%M %p') }}{% else %}No heartbeat received yet{% endif %}</small>
+            <small>{% if device.last_seen_at %}Last seen {{ device.last_seen_at|track_time('%b %-d, %-I:%M %p %Z') }}{% else %}No heartbeat received yet{% endif %}</small>
           </div>
           {% if is_office_staff %}
             <div class="scanner-device-actions">
@@ -123,6 +123,9 @@ document.querySelectorAll('[data-remove-scanner]').forEach((form) => {
 })
 const feed = document.getElementById('scan-feed')
 const statusEl = document.getElementById('scan-status')
+const clockOptions = { timeZone: {{ track_time_zone|tojson }}, hour: 'numeric', minute: '2-digit' }
+const scanClock = new Intl.DateTimeFormat([], { ...clockOptions, second: '2-digit' })
+const feedClock = new Intl.DateTimeFormat([], clockOptions)
 function esc(value) {
   const node = document.createElement('div')
   node.textContent = value ?? '—'
@@ -136,6 +139,7 @@ function zoneMeta(role) {
 function resultMeta(result) {
   const normalized = String(result || 'unknown').toLowerCase()
   if (normalized === 'unknown_tag') return { label: 'Unregistered Tag', className: 'warning', icon: 'bi-exclamation-circle-fill' }
+  if (normalized === 'denied') return { label: 'Denied', className: 'warning', icon: 'bi-exclamation-circle-fill' }
   if (['accepted', 'success', 'processed'].includes(normalized)) return { label: result || 'Accepted', className: 'success', icon: 'bi-check-circle-fill' }
   if (['ignored', 'duplicate'].includes(normalized)) return { label: result || 'Ignored', className: 'neutral', icon: 'bi-dash-circle-fill' }
   return { label: result || 'Review', className: 'warning', icon: 'bi-exclamation-circle-fill' }
@@ -151,15 +155,17 @@ async function refreshScans() {
       const vehicle = item.car
         ? `${esc(item.car)}${item.driver ? `<small>${esc(item.driver)}</small>` : ''}`
         : `Unknown vehicle<small>Tag ${esc(item.epc)}</small>`
+      const denialReason = item.result === 'denied' && item.reason
+        ? `<span>${esc(item.reason)}</span>` : ''
       return `<article class="scanner-activity-row">
-        <time>${esc(new Date(item.observed_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }))}</time>
+        <time>${esc(scanClock.format(new Date(item.observed_at)))}</time>
         <span class="scanner-activity-zone ${zone.className}"><i class="bi ${zone.icon}"></i>${zone.label}</span>
-        <div class="scanner-activity-device"><strong>${esc(item.scanner)}</strong><span>${vehicle}</span></div>
+        <div class="scanner-activity-device"><strong>${esc(item.scanner)}</strong><span>${vehicle}</span>${denialReason}</div>
         <span class="scanner-activity-result ${result.className}"><i class="bi ${result.icon}"></i>${esc(result.label)}</span>
       </article>`
     }).join('') : '<div class="scanner-activity-empty"><i class="bi bi-broadcast"></i><span>No scanner reads yet</span></div>'
     statusEl.className = 'scanner-feed-status is-live'
-    statusEl.innerHTML = `<i></i> Live · ${esc(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))}`
+    statusEl.innerHTML = `<i></i> Live · ${esc(feedClock.format(new Date()))}`
   } catch (error) {
     statusEl.className = 'scanner-feed-status is-offline'
     statusEl.innerHTML = '<i></i> Connection interrupted'

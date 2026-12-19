@@ -44,7 +44,7 @@
           {% if post.track_run %}
             <div class="community-run-attachment">
               <span class="community-run-icon"><i class="bi bi-stopwatch-fill" aria-hidden="true"></i></span>
-              <div><small>Completed run</small><strong>Run #{{ post.track_run.id }}</strong><span>{{ post.track_run.started_at.strftime('%b %-d · %-I:%M %p') }}{% if post.track_run.ended_at %}–{{ post.track_run.ended_at.strftime('%-I:%M %p') }}{% endif %} · {{ post.track_run.participants|length }} {{ 'driver' if post.track_run.participants|length == 1 else 'drivers' }}</span></div>
+              <div><small>Completed run</small><strong>Run #{{ post.track_run.id }}</strong><span>{{ post.track_run.started_at|track_time('%b %-d · %-I:%M %p') }}{% if post.track_run.ended_at %}–{{ post.track_run.ended_at|track_time('%-I:%M %p') }}{% endif %} · {{ post.track_run.participants|length }} {{ 'driver' if post.track_run.participants|length == 1 else 'drivers' }}</span></div>
               {% if post.event %}<a href="{{ url_for('user.event_detail', event_id=post.event.id) }}">Event <i class="bi bi-arrow-right" aria-hidden="true"></i></a>{% endif %}
             </div>
             {% if post.track_run.participants %}

@@ -6,7 +6,7 @@
 <div class="event-workspace">
   <header class="event-page-header">
     <div>
-      <span class="event-page-kicker">{% if event.event_type == 'private' %}<i class="bi bi-lock-fill"></i> Private rental{% else %}{{ 'Past event' if event.event_date < today else 'Event' }}{% endif %}</span>
+      <span class="event-page-kicker">{% if event.event_type == 'private' %}<i class="bi bi-lock-fill"></i> {{ 'Past private rental' if event_is_past else 'Private rental' }}{% else %}{{ 'Past event' if event_is_past else 'Event' }}{% endif %}</span>
       <h2>{{ event.event_name }}</h2>
       <p class="muted-line"><i class="bi bi-calendar3" aria-hidden="true"></i> {{ event.event_date }} <span>·</span> {{ event.track.name }}</p>
     </div>
