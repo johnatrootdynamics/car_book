@@ -1,9 +1,20 @@
 {% extends "base.html" %}
 {% block page_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218-checklist') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218-ticket-hero') }}">
 <script src="{{ url_for('static', filename='event-qr.js', v='20261218') }}" defer></script>
 {% endblock %}
 {% block content %}
+{% set hero_ticket = event_access.tickets|selectattr('kind', 'equalto', 'driver')|first|default(none) if not is_past else none %}
+{% set remaining_tickets = event_access.tickets|rejectattr('kind', 'equalto', 'driver')|list if hero_ticket else event_access.tickets %}
+{% macro wallet_links(ticket) %}
+  {% set wallet = ticket_wallets.get(ticket.code, {}) %}
+  {% if wallet.get('apple') or wallet.get('google') %}
+    <div class="event-pass-wallet">
+      {% if wallet.get('apple') %}<a href="{{ wallet.get('apple') }}">Apple Wallet</a>{% endif %}
+      {% if wallet.get('google') %}<a href="{{ wallet.get('google') }}">Google Wallet</a>{% endif %}
+    </div>
+  {% endif %}
+{% endmacro %}
 <div class="spectator-detail-page event-owned-page">
   <nav class="spectator-detail-nav" aria-label="Event navigation">
     <a href="{{ url_for('user.spectator_events', view='mine') }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> My events</a>
@@ -12,7 +23,7 @@
     {% endif %}
   </nav>
 
-  <header class="event-owned-header">
+  <header class="event-owned-header{% if hero_ticket %} has-driver-ticket{% endif %}">
     <div class="spectator-detail-date"><span>{{ event.event_date.strftime('%b') }}</span><strong>{{ event.event_date.strftime('%-d') }}</strong><small>{{ event.event_date.strftime('%Y') }}</small></div>
     <div class="event-owned-heading"><span class="event-page-kicker">{{ event.track.name }}</span><span class="event-access-status is-owned"><i class="bi bi-check-circle-fill" aria-hidden="true"></i>{{ event_access.label }}</span><h1>{{ event.event_name }}</h1><p><i class="bi bi-geo-alt" aria-hidden="true"></i> {{ event.track.city }}, {{ event.track.state }}{% if event.event_start_time %} · {{ event.event_start_time.strftime('%I:%M %p').lstrip('0') }}{% endif %}{% if event.event_end_time %}–{{ event.event_end_time.strftime('%I:%M %p').lstrip('0') }}{% endif %}</p>
       {% if driver_event_status %}
@@ -38,6 +49,21 @@
         </details>
       {% endif %}
     </div>
+    {% if hero_ticket %}
+      {% set qr_url = url_for('user.event_ticket_qr', event_id=event.id, code=hero_ticket.code) %}
+      <div class="event-hero-ticket event-hub-section" id="{{ 'event-driver-ticket' if remaining_tickets else 'event-tickets' }}">
+        <a class="event-hero-ticket-link" href="{{ qr_url }}" data-qr-dialog="{{ hero_ticket.name }}"
+           aria-haspopup="dialog" aria-label="Enlarge check-in QR code for {{ hero_ticket.name }}">
+          <span class="event-hero-ticket-copy">
+            <strong>{{ hero_ticket.name }}</strong>
+            <span>{{ 'Checked in' if hero_ticket.checked_in_at else 'Ready for check-in' }}</span>
+            <span class="event-hero-ticket-expand"><i class="bi bi-arrows-angle-expand" aria-hidden="true"></i> Enlarge QR</span>
+          </span>
+          <img src="{{ qr_url }}" width="96" height="96" alt="">
+        </a>
+        {{ wallet_links(hero_ticket) }}
+      </div>
+    {% endif %}
   </header>
   {% if driver_event_status %}
     {% set checklist = driver_event_status.checklist %}
@@ -80,18 +106,19 @@
       </ol>
     </section>
   {% endif %}
+  {% if remaining_tickets or not hero_ticket %}
   <section class="event-hub-panel event-hub-section" id="event-tickets" aria-labelledby="event-tickets-title">
     <header class="event-hub-panel-head">
-      <div><h3 id="event-tickets-title">Your tickets</h3></div>
+      <div><h3 id="event-tickets-title">{{ 'Additional tickets' if hero_ticket else 'Your tickets' }}</h3></div>
       <i class="bi bi-ticket-perforated" aria-hidden="true"></i>
     </header>
-    {% if event_access.tickets %}
+    {% if remaining_tickets %}
       <ul class="event-pass-list">
-        {% for ticket in event_access.tickets %}
+        {% for ticket in remaining_tickets %}
           <li class="event-pass-row">
             <div>
               <strong>{{ ticket.name }}</strong>
-              {% if event_access.tickets|length > 1 %}<small>Ticket {{ loop.index }} of {{ event_access.tickets|length }}</small>{% endif %}
+              {% if remaining_tickets|length > 1 %}<small>Ticket {{ loop.index }} of {{ remaining_tickets|length }}</small>{% endif %}
             </div>
             <span class="event-access-status {{ 'is-owned' if not is_past and not ticket.checked_in_at else '' }}">{{ 'Checked in' if ticket.checked_in_at else 'Event ended' if is_past else 'Ready' }}</span>
             {% if not is_past %}
@@ -99,13 +126,7 @@
                 <i class="bi bi-qr-code" aria-hidden="true"></i>
               </a>
             {% endif %}
-            {% set wallet = ticket_wallets.get(ticket.code, {}) %}
-            {% if wallet.get('apple') or wallet.get('google') %}
-              <div class="event-pass-wallet">
-                {% if wallet.get('apple') %}<a href="{{ wallet.get('apple') }}">Apple Wallet</a>{% endif %}
-                {% if wallet.get('google') %}<a href="{{ wallet.get('google') }}">Google Wallet</a>{% endif %}
-              </div>
-            {% endif %}
+            {{ wallet_links(ticket) }}
           </li>
         {% endfor %}
       </ul>
@@ -113,6 +134,7 @@
       <p class="event-hub-notice">Your admission is confirmed. Contact the track if you need help with your ticket.</p>
     {% endif %}
   </section>
+  {% endif %}
   {% include 'user/_event_qr_dialog.html' %}
 
   {% if event.event_type == 'private' %}

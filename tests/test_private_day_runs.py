@@ -260,6 +260,9 @@ class PrivateDayRunsTest(unittest.TestCase):
         self.assertIn(b"Edit private day", page.data)
         self.assertIn(b"Run history", page.data)
         self.assertIn(b"4 of 4 complete", page.data)
+        hero = page.data.split(b'<header class="event-owned-header has-driver-ticket">', 1)[1].split(b'</header>', 1)[0]
+        self.assertIn(b'id="event-tickets"', hero)
+        self.assertIn(b'<img src="/user/events/' + str(self.event_id).encode() + b'/tickets/DRT-PRIVATE-HOST/qr.png"', hero)
         token = PageMarkup(page.get_data(as_text=True)).csrf_token
         result = self.client.post(f"/user/events/{self.event_id}/private-details", base_url=self.origin,
                                   headers={"Referer": self.origin + self.web_day},

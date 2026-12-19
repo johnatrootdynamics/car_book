@@ -19,6 +19,37 @@
   background: var(--brand-success-soft);
 }
 .event-owned-heading .event-access-status { margin-bottom: .25rem; }
+.event-owned-header.has-driver-ticket { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
+.event-hero-ticket {
+  display: grid;
+  gap: 8px;
+  align-self: start;
+  padding: 10px;
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 10px;
+}
+.ui-system .event-hero-ticket-link {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  color: var(--ui-text);
+  text-decoration: none;
+  border-radius: 7px;
+}
+.event-hero-ticket-copy { display: grid; gap: 3px; padding-inline-start: 6px; font-size: .8rem; }
+.event-hero-ticket-copy strong { font-size: .95rem; }
+.event-hero-ticket-copy > span { color: var(--ui-muted); }
+.event-hero-ticket-copy .event-hero-ticket-expand { margin-top: 5px; color: var(--brand-accent); font-weight: 750; }
+.event-hero-ticket-expand i { margin-inline-end: 3px; }
+.event-hero-ticket-link:hover .event-hero-ticket-expand { text-decoration: underline; }
+.event-hero-ticket-link img { display: block; width: 96px; height: 96px; background: #fff; border-radius: 6px; }
+.event-hero-ticket .event-pass-wallet { padding: 6px 6px 0; border-top: 1px solid var(--ui-border); }
+@media (max-width: 760px) {
+  .event-owned-header.has-driver-ticket { grid-template-columns: auto minmax(0, 1fr); }
+  .event-hero-ticket { grid-column: 1 / -1; }
+}
 .event-checklist {
   padding: clamp(14px, 2.4vw, 24px);
   background: var(--ui-surface);

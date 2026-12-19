@@ -189,6 +189,14 @@ class EventWaiverReplacementTest(unittest.TestCase):
         self.assertIn("2 of 4 complete", page)
         self.assertIn('id="event-tickets"', page)
         self.assertIn('id="buy-tickets"', page)
+        hero = page.split('<header class="event-owned-header has-driver-ticket">', 1)[1].split('</header>', 1)[0]
+        driver_qr_path = path + "/tickets/DRT-WAIVER-OLD/qr.png"
+        self.assertIn(f'href="{driver_qr_path}" data-qr-dialog="Driver admission"', hero)
+        self.assertIn(f'<img src="{driver_qr_path}"', hero)
+        self.assertNotIn("TKT-EVENT-ACCESS-0", hero)
+        self.assertIn("Additional tickets", page)
+        self.assertNotIn(driver_qr_path, page.split('id="event-tickets"', 1)[1])
+        self.assertEqual(self.client.get(driver_qr_path, base_url=self.origin).mimetype, "image/png")
         self.assertIn("TKT-EVENT-ACCESS-0", page)
         self.assertNotIn("TKT-EVENT-ACCESS-2", page)
         self.assertEqual(self.client.get(path + "/tickets/TKT-EVENT-ACCESS-1/qr.png", base_url=self.origin).mimetype, "image/png")
@@ -213,6 +221,10 @@ class EventWaiverReplacementTest(unittest.TestCase):
         self.assertTrue(past_event["is_past"])
         self.assertEqual(len(past_event["tickets"]), 3)
         self.assertTrue(all(ticket["qr_value"] is None and ticket["code"] is None for ticket in past_event["tickets"]))
+        past_page = self.client.get(path, base_url=self.origin, follow_redirects=True).get_data(as_text=True)
+        self.assertNotIn('class="event-hero-ticket-link"', past_page)
+        self.assertNotIn(driver_qr_path, past_page)
+        self.assertIn("Event ended", past_page)
         my_events = self.client.get("/user/spectator/events?view=mine", base_url=self.origin).get_data(as_text=True)
         self.assertIn("Past events", my_events)
         self.assertIn("Waiver replacement test", my_events)
@@ -228,6 +240,10 @@ class EventWaiverReplacementTest(unittest.TestCase):
         spectator = self.client.get(f"{self.api}/driver/events/{self.other_event_id}", headers=headers).json["event"]
         self.assertTrue(spectator["can_view_live_track"])
         self.assertNotIn("checklist", spectator)
+        spectator_path = f"/user/events/{self.other_event_id}"
+        spectator_page = self.client.get(spectator_path, base_url=self.origin, follow_redirects=True).get_data(as_text=True)
+        self.assertNotIn('class="event-hero-ticket-link"', spectator_page)
+        self.assertIn(spectator_path + "/tickets/TKT-EVENT-ACCESS-3/qr.png", spectator_page)
 
     def test_replacement_requires_office_access_same_track_confirmation_and_current_revision(self):
         self.assertEqual(self.replace(self.new_template, role="staff").status_code, 403)
