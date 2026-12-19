@@ -1845,7 +1845,7 @@ def event_hub(event_id):
             EventLineupLane.sort_order.asc(), EventLineupLane.id.asc()
         ).all() if registration else []),
         **purchase,
-    )
+    ), 200, {"Cache-Control": "private, no-store"}
 
 
 @user_bp.get("/events/<int:event_id>/tickets/<code>/qr.png")
@@ -3017,7 +3017,7 @@ def _attendee_run_signature(runs):
         [
             run.id,
             run.status,
-            [participant.id for participant in run.participants],
+            [[participant.id, participant.driver.public_username] for participant in run.participants],
             sum(1 for vote in run.votes if vote.vote == 1),
             sum(1 for vote in run.votes if vote.vote == -1),
             [[video.id, video.status, video.object_key] for video in run.videos],
@@ -3027,7 +3027,8 @@ def _attendee_run_signature(runs):
 
 
 def _attendee_run_version(runs, voting_enabled):
-    payload = [bool(voting_enabled), _attendee_run_signature(runs)]
+    # Invalidate fragments already open in browsers from before the username-only display.
+    payload = ["public-usernames", bool(voting_enabled), _attendee_run_signature(runs)]
     serialized = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:20]
 
@@ -3148,8 +3149,6 @@ def attendee_run_vote(event_id, run_id):
                     rating_run=run,
                     score=score,
                 ),
-                "current_version": live_context["current_version"],
-                "history_version": live_context["history_version"],
             }
         )
 

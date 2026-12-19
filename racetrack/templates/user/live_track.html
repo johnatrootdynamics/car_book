@@ -70,8 +70,6 @@ document.addEventListener('DOMContentLoaded', () => {
           total.textContent = String(data.vote_total)
         })
       }
-      currentVersion = data.current_version || currentVersion
-      historyVersion = data.history_version || historyVersion
     } catch (error) {
       if (submitter?.name) {
         const fallbackValue = document.createElement('input')

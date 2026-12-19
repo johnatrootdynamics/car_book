@@ -11,7 +11,7 @@ from racetrack.employee_routes import employee_bp
 from racetrack.mobile_api import _access_token, mobile_api_bp
 from racetrack.models import (
     CameraDevice, Car, Employee, Event, EventRegistration, Inspection, InspectionRule, PrivateRentalBooking, PrivateRentalSlot,
-    RfidTag, ScannerDevice, SocialPost, Track, TrackRun, User, db,
+    RfidTag, ScannerDevice, SocialPost, Track, TrackRun, TrackRunParticipant, User, db,
 )
 from racetrack.scanner_api import _token_serializer, scanner_api_bp
 from racetrack.security import credential_fingerprint
@@ -211,6 +211,65 @@ class PrivateDayRunsTest(unittest.TestCase):
                 queue = self.client.get(hub, base_url=self.origin)
                 self.assertNotIn(b"Private run test (Today)", queue.data)
                 self.assertEqual(self.client.get(selected, base_url=self.origin).location, hub)
+
+    def test_live_run_fragments_refresh_when_a_driver_username_changes(self):
+        contact_details = (self.owner_name, "private-run-driver@example.test", "202-555-0198")
+        now = datetime.utcnow()
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            event.run_voting_enabled = True
+            driver = event.private_owner
+            driver.email, driver.phone = contact_details[1:]
+            staff = Employee.query.filter_by(role="office_staff").first()
+            staff.track_id = event.track_id
+            car = Car.query.filter_by(user_id=driver.id).first()
+            completed = TrackRun(event=event, track_id=event.track_id, status="completed",
+                                 started_at=now - timedelta(minutes=10), ended_at=now - timedelta(minutes=5))
+            active = TrackRun(event=event, track_id=event.track_id, status="active", started_at=now)
+            for run in (completed, active):
+                run.participants.append(TrackRunParticipant(driver=driver, car=car, entered_at=run.started_at))
+            db.session.add_all([active, completed])
+            db.session.commit()
+            completed_id = completed.id
+            staff_headers = {"Authorization": f"Bearer {_access_token(staff)}"}
+
+        self.browser_login("guest")
+        state_url = f"/user/events/{self.event_id}/live/state"
+        fresh = self.client.get(state_url, base_url=self.origin).json
+        versions = {"current": fresh["current_version"], "history": fresh["history_version"]}
+        unchanged = self.client.get(state_url, base_url=self.origin, query_string=versions).json
+        self.assertNotIn("current_html", unchanged)
+        self.assertNotIn("history_html", unchanged)
+
+        page = self.client.get(self.web_day, base_url=self.origin)
+        self.assertTrue(page.cache_control.private and page.cache_control.no_store)
+        token = PageMarkup(page.get_data(as_text=True)).csrf_token
+        with self.app.app_context():
+            db.session.get(Event, self.event_id).private_owner.username = "renamed-racer"
+            db.session.commit()
+
+        refreshed = self.client.get(state_url, base_url=self.origin, query_string=versions).json
+        for field in ("current_html", "history_html"):
+            self.assertIn("@renamed-racer", refreshed[field])
+            for value in (*contact_details, self.owner_handle):
+                self.assertNotIn(value, refreshed[field])
+
+        vote = self.client.post(
+            f"/user/events/{self.event_id}/runs/{completed_id}/vote", base_url=self.origin,
+            headers={"Referer": self.origin + self.web_day, "X-Requested-With": "XMLHttpRequest"},
+            data={"csrf_token": token, "vote": 1},
+        ).json
+        self.assertTrue(vote["ok"])
+        self.assertNotIn("current_version", vote)
+        self.assertNotIn("history_version", vote)
+
+        attendee = self.client.get(self.private_day + "/history", headers=self.headers["guest"])
+        self.assertEqual(attendee.json["history"]["runs"][0]["participants"][0]["driver"], "@renamed-racer")
+        for value in contact_details:
+            self.assertNotIn(value.encode(), attendee.data)
+        staff = self.client.get(f"/api/v1/mobile/staff/events/{self.event_id}/operations/history", headers=staff_headers)
+        completed = next(run for run in staff.json["history"]["runs"] if run["id"] == completed_id)
+        self.assertEqual(completed["participants"][0]["driver"], self.owner_name)
 
     @patch("racetrack.camera_api.build_presigned_upload_url", return_value="https://storage.example.test/upload")
     def test_rfid_and_camera_create_a_private_run_visible_to_attendees(self, _upload):
