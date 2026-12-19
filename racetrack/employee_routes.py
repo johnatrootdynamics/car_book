@@ -1240,14 +1240,13 @@ def inspections_hub():
         track_id=track_id,
         active=True,
     ).count()
-    events = (
-        Event.query.filter(
-            Event.track_id == track_id,
-            Event.event_date >= date.today(),
-        )
-        .order_by(Event.event_date.asc(), Event.id.asc())
-        .all()
-    )
+    now = track_now()
+    today = now.date()
+    eligible_events = Event.query.filter(
+        Event.track_id == track_id,
+        Event.event_date >= today,
+    ).order_by(Event.event_date, Event.id)
+    events = [event for event in eligible_events if not event_has_ended(event, now=now)]
 
     selected_event = None
     selected_event_id = request.args.get("event_id", type=int)
@@ -1256,7 +1255,7 @@ def inspections_hub():
             id=selected_event_id,
             track_id=track_id,
         ).first_or_404()
-        if selected_event.event_date < date.today():
+        if event_has_ended(selected_event, now=now):
             flash("Past events are not available in the inspection workspace.", "error")
             return redirect(url_for("employee.inspections_hub"))
     elif events:
@@ -1417,7 +1416,7 @@ def inspections_hub():
         scan_code=scan_code,
         code_lookup=code_lookup,
         scanner_active=scanner_active,
-        today=date.today(),
+        today=today,
         active_rule_count=active_rule_count,
     )
 

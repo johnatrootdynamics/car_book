@@ -10,7 +10,7 @@ from racetrack.camera_api import _serializer, camera_api_bp
 from racetrack.employee_routes import employee_bp
 from racetrack.mobile_api import _access_token, mobile_api_bp
 from racetrack.models import (
-    CameraDevice, Car, Employee, Event, EventRegistration, Inspection, PrivateRentalBooking, PrivateRentalSlot,
+    CameraDevice, Car, Employee, Event, EventRegistration, Inspection, InspectionRule, PrivateRentalBooking, PrivateRentalSlot,
     RfidTag, ScannerDevice, SocialPost, Track, TrackRun, User, db,
 )
 from racetrack.scanner_api import _token_serializer, scanner_api_bp
@@ -172,6 +172,42 @@ class PrivateDayRunsTest(unittest.TestCase):
             live_data = self.client.get(f"/employee/events/{self.event_id}/live-track/data", base_url=self.origin)
         self.assertIn(b"data-live-event-status>Past event</span>", staff_live.data)
         self.assertTrue(live_data.json["event_is_past"])
+
+    def test_inspection_picker_uses_track_time_and_scheduled_end(self):
+        event_day = date(2026, 12, 18)
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            event.event_date = event_day
+            event.event_end_time = time(23, 30)
+            office = Employee.query.filter_by(role="office_staff").first()
+            office.track_id = event.track_id
+            guest = EventRegistration.query.filter_by(event_id=event.id, checkin_code="DRT-PRIVATE-GUEST").one()
+            guest.checked_in_at = datetime(2026, 12, 19, 1)
+            db.session.add(InspectionRule(track_id=event.track_id, rule_text="Secure battery"))
+            db.session.commit()
+            guest_id = guest.id
+            staff_session = {"_user_id": office.get_id(), "credential_version": credential_fingerprint(office)}
+
+        with self.client.session_transaction(base_url=self.origin) as session:
+            session.update(staff_session)
+
+        hub = "/employee/inspections"
+        selected = f"{hub}?event_id={self.event_id}"
+        now = datetime(2026, 12, 18, 21, 59, tzinfo=ZoneInfo("America/New_York"))
+        with patch("racetrack.employee_routes.date", wraps=date) as server_date:
+            server_date.today.return_value = date(2026, 12, 19)
+            with patch("racetrack.employee_routes.track_now", return_value=now):
+                queue = self.client.get(hub, base_url=self.origin)
+                self.assertIn(b"Private run test (Today)", queue.data)
+                self.assertIn(b"Inspect vehicle", queue.data)
+                response = self.client.get(selected + "&lookup=DRT-PRIVATE-GUEST", base_url=self.origin)
+                self.assertEqual(response.location, f"/employee/events/{self.event_id}/inspections/{guest_id}?return_to=hub")
+                form = self.client.get(response.location, base_url=self.origin)
+                self.assertIn(b"Secure battery", form.data)
+            with patch("racetrack.employee_routes.track_now", return_value=now.replace(hour=23, minute=31)):
+                queue = self.client.get(hub, base_url=self.origin)
+                self.assertNotIn(b"Private run test (Today)", queue.data)
+                self.assertEqual(self.client.get(selected, base_url=self.origin).location, hub)
 
     @patch("racetrack.camera_api.build_presigned_upload_url", return_value="https://storage.example.test/upload")
     def test_rfid_and_camera_create_a_private_run_visible_to_attendees(self, _upload):
