@@ -5637,10 +5637,8 @@ def _event_live_payload(event, *, attendee=False):
         TrackRun.started_at.desc(), TrackRun.id.desc(),
     ).all()
     voting_enabled = attendee and bool(event.run_voting_enabled)
-    active_payloads = [_event_run_payload(run, attendee=attendee) for run in active_runs]
-    if voting_enabled:
-        for run, payload in zip(active_runs, active_payloads):
-            payload["votes"] = run_vote_summary(run, g.mobile_user.id)
+    voter_id = g.mobile_user.id if voting_enabled else None
+    active_payloads = [_event_run_payload(run, attendee=attendee, voter_id=voter_id) for run in active_runs]
     completed_runs = (
         TrackRun.query.filter_by(track_id=event.track_id, event_id=event.id, status="completed")
         .order_by(TrackRun.ended_at.desc(), TrackRun.id.desc())
@@ -5669,14 +5667,14 @@ def _event_live_payload(event, *, attendee=False):
                 for state in states
             ],
             "runs": [
-                _event_run_payload(run, attendee=attendee, include_details=attendee)
+                _event_run_payload(run, attendee=attendee, include_details=attendee, voter_id=voter_id)
                 for run in completed_runs
             ],
         },
     }
 
 
-def _event_run_payload(run, *, attendee, include_details=False):
+def _event_run_payload(run, *, attendee, include_details=False, voter_id=None):
     payload = {
         "id": run.id,
         "status": run.status,
@@ -5684,9 +5682,12 @@ def _event_run_payload(run, *, attendee, include_details=False):
         "ended_at": _iso(run.ended_at),
         "participants": [_run_participant_payload(participant, attendee=attendee) for participant in run.participants],
     }
-    if include_details:
+    if voter_id is not None:
+        payload["votes"] = run_vote_summary(run, voter_id)
+    elif include_details:
         score = run_vote_summary(run)
         payload["votes"] = {"up": score["up"], "down": score["down"]}
+    if include_details:
         payload["videos"] = [
             {
                 "id": video.id,
@@ -5710,11 +5711,14 @@ def _event_history_payload(event, *, attendee=False):
     if attendee:
         query = query.filter_by(status="completed")
     runs = query.order_by(TrackRun.started_at.desc(), TrackRun.id.desc()).all()
+    voting_enabled = attendee and bool(event.run_voting_enabled)
+    voter_id = g.mobile_user.id if voting_enabled else None
     return {
         "event": _event_payload(event),
         "history": {
+            "voting_enabled": voting_enabled,
             "runs": [
-                _event_run_payload(run, attendee=attendee, include_details=True)
+                _event_run_payload(run, attendee=attendee, include_details=True, voter_id=voter_id)
                 for run in runs
             ]
         },

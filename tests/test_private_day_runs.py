@@ -126,6 +126,30 @@ class PrivateDayRunsTest(unittest.TestCase):
         self.assertTrue(live["voting_enabled"])
         self.assertEqual({run["id"]: run["votes"]["mine"] for run in live["active_runs"]},
                          {first_id: 1, second_id: -1})
+        with self.app.app_context():
+            finished = db.session.get(TrackRun, first_id)
+            finished.status = "completed"
+            finished.ended_at = now + timedelta(seconds=55)
+            db.session.commit()
+
+        def feed(view, role, section):
+            path = f"/api/v1/mobile/driver/events/{self.event_id}/{view}"
+            return self.client.get(path, headers=self.headers[role]).json[section]
+
+        for view in ("live", "history"):
+            data = feed(view, "owner", view)
+            self.assertTrue(data["voting_enabled"])
+            self.assertEqual(data["runs"][0]["votes"]["mine"], 1)
+        self.assertIsNone(feed("history", "guest", "history")["runs"][0]["votes"]["mine"])
+        self.assertEqual(vote(first_id, -1).status_code, 409)
+        self.assertEqual(vote(first_id, -1, role="guest").json["votes"], {"up": 1, "down": 1, "mine": -1})
+        self.assertEqual(feed("history", "guest", "history")["runs"][0]["votes"]["mine"], -1)
+
+        with self.app.app_context():
+            db.session.get(Event, self.event_id).run_voting_enabled = False
+            db.session.commit()
+        self.assertFalse(feed("history", "guest", "history")["voting_enabled"])
+        self.assertEqual(vote(first_id, -1, role="guest").status_code, 403)
 
     def test_entrance_groups_distinct_cars_and_overlapping_runs_close_independently(self):
         with self.app.app_context():

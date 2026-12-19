@@ -56,7 +56,7 @@ type OperationData = {
   schedule?: { start_time?: string | null; end_time?: string | null; classes: string[]; can_edit: boolean; slots: Slot[] };
   lanes?: Lane[];
   live?: { count: number; cars: LiveCar[]; runs: Run[]; active_run?: Run | null; active_runs?: Run[]; voting_enabled?: boolean };
-  history?: { runs: Run[] };
+  history?: { runs: Run[]; voting_enabled?: boolean };
   analytics?: { total_signups: number; checked_in: number; signup_trend: { day: string; count: number }[]; class_counts: { class_code: string; count: number }[] };
 };
 
@@ -372,7 +372,9 @@ function LanesPanel({ eventId, data, onData }: PanelProps) {
   </>;
 }
 
-function LiveRunVoting({ eventId, runId, votes }: { eventId: number; runId: number; votes?: RunVotes }) {
+function LiveRunVoting({ eventId, runId, votes, runLabel = `Run ${runId}` }: {
+  eventId: number; runId: number; votes?: RunVotes; runLabel?: string;
+}) {
   const { api } = useAuth();
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -400,16 +402,23 @@ function LiveRunVoting({ eventId, runId, votes }: { eventId: number; runId: numb
   }
 
   return <View style={styles.votePanel} accessibilityLiveRegion="polite">
-    <View style={styles.voteLine}>
+    <View style={styles.voteButtons}>
       {([1, -1] as const).map(vote => {
         const label = vote === 1 ? 'Thumbs up' : 'Thumbs down';
         const total = (vote === 1 ? score?.up : score?.down) ?? 0;
         const selected = mine === vote;
+        const positive = vote === 1;
+        const color = positive ? palette.green : palette.red;
         return <Pressable
           key={vote}
-          style={[styles.voteAction, selected && styles.voteSelected, busy && styles.votePending]}
+          style={[
+            styles.voteAction,
+            { backgroundColor: positive ? palette.successFill : palette.dangerFill },
+            selected && { borderColor: color },
+            busy && styles.votePending,
+          ]}
           accessibilityRole="button"
-          accessibilityLabel={`${label}, Run ${runId}${mine ? `, ${total} ${total === 1 ? 'vote' : 'votes'}` : ''}`}
+          accessibilityLabel={`${label}, ${runLabel}${mine ? `, ${total} ${total === 1 ? 'vote' : 'votes'}` : ''}`}
           accessibilityState={{ busy, disabled: busy || !!mine, selected }}
           disabled={busy || !!mine}
           onPress={() => void submit(vote)}
@@ -418,11 +427,11 @@ function LiveRunVoting({ eventId, runId, votes }: { eventId: number; runId: numb
             name={vote === 1
               ? { ios: selected ? 'hand.thumbsup.fill' : 'hand.thumbsup', android: 'thumb_up', web: 'thumb_up' }
               : { ios: selected ? 'hand.thumbsdown.fill' : 'hand.thumbsdown', android: 'thumb_down', web: 'thumb_down' }}
-            tintColor={selected ? palette.accent : palette.ink}
+            tintColor={color}
             size={20}
             accessible={false}
           />
-          {mine ? <Text style={vote === 1 ? styles.voteUp : styles.voteDown}>{total}</Text> : null}
+          {mine ? <Text style={styles.voteCount}>{total}</Text> : null}
         </Pressable>;
       })}
     </View>
@@ -491,17 +500,19 @@ function LivePanel({ data }: { data: OperationData }) {
       </Card>;
     }) : <Empty title="Track is clear" detail="Activated cars appear here as soon as they enter." />}
     <SectionTitle title="Previous runs" />
-    {live.runs.length ? live.runs.map((run, index) => <RunCard key={run.id} run={run} number={live.runs.length - index} compact onReplay={setVideo} />) : <Empty title="No completed runs" detail="Completed sessions will appear here automatically." />}
+    {live.runs.length ? live.runs.map((run, index) => <RunCard key={run.id} run={run} number={live.runs.length - index} compact onReplay={setVideo}
+      votingEventId={live.voting_enabled ? data.event.id : undefined} />) : <Empty title="No completed runs" detail="Completed sessions will appear here automatically." />}
     {video ? <RunVideo playback={video} onClose={() => setVideo(null)} /> : null}
   </>;
 }
 
 function HistoryPanel({ data }: { data: OperationData }) {
   const [video, setVideo] = useState<RunPlayback | null>(null);
-  const runs = data.history!.runs;
+  const { runs, voting_enabled: votingEnabled } = data.history!;
   return <>
     <Card style={styles.historySummary}><View><Text style={styles.smallCaps}>{eventDate(data.event.date)}</Text><Text style={styles.cardTitle}>{data.event.name}</Text></View><Text style={styles.historyCount}>{runs.length} run{runs.length === 1 ? '' : 's'}</Text></Card>
-    {runs.length ? runs.map((run, index) => <RunCard key={run.id} run={run} number={runs.length - index} onReplay={setVideo} />) : <Empty title="No runs recorded" detail="Runs tied to this event will appear here." />}
+    {runs.length ? runs.map((run, index) => <RunCard key={run.id} run={run} number={runs.length - index} onReplay={setVideo}
+      votingEventId={votingEnabled ? data.event.id : undefined} />) : <Empty title="No runs recorded" detail="Runs tied to this event will appear here." />}
     {video ? <RunVideo playback={video} onClose={() => setVideo(null)} /> : null}
   </>;
 }
@@ -519,7 +530,9 @@ function AnalyticsPanel({ data }: { data: OperationData }) {
   </>;
 }
 
-function RunCard({ run, number, compact = false, onReplay }: { run: Run; number: number; compact?: boolean; onReplay: (playback: RunPlayback) => void }) {
+function RunCard({ run, number, compact = false, onReplay, votingEventId }: {
+  run: Run; number: number; compact?: boolean; onReplay: (playback: RunPlayback) => void; votingEventId?: number;
+}) {
   const readyVideos = (run.videos ?? []).flatMap(video =>
     video.status === 'ready' && video.url ? [{ id: video.id, name: video.name, source: video.source_key, url: video.url }] : [],
   );
@@ -554,7 +567,9 @@ function RunCard({ run, number, compact = false, onReplay }: { run: Run; number:
     {!replays.length && run.videos?.length
       ? <Text style={styles.videoStatus}>Video: {run.videos[0].status.replaceAll('_', ' ')}</Text>
       : null}
-    {run.votes ? <View style={[styles.voteLine, styles.runFooter]}>
+    {votingEventId != null
+      ? <LiveRunVoting eventId={votingEventId} runId={run.id} votes={run.votes} runLabel={runLabel} />
+      : run.votes ? <View style={[styles.voteLine, styles.runFooter]}>
       <Text style={styles.voteUp} accessibilityLabel={`${run.votes.up} thumbs up`}>👍 {run.votes.up}</Text>
       <Text style={styles.voteDown} accessibilityLabel={`${run.votes.down} thumbs down`}>👎 {run.votes.down}</Text>
     </View> : null}
@@ -644,8 +659,9 @@ const styles = StyleSheet.create({
   votePanel: { gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: palette.line },
   liveCarPhoto: { width: 88, height: 62, borderRadius: 10, overflow: 'hidden', backgroundColor: palette.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
   liveCarPhotoImage: { width: '100%', height: '100%' },
-  voteAction: { minWidth: 44, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: palette.line, flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
-  voteSelected: { borderColor: palette.accent, backgroundColor: palette.accentSoft },
+  voteButtons: { flexDirection: 'row', gap: 8 },
+  voteAction: { flex: 1, minHeight: 48, borderRadius: 12, borderWidth: 2, borderColor: 'transparent', flexDirection: 'row', gap: 6, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10 },
+  voteCount: { color: palette.ink, fontWeight: '900' },
   votePending: { opacity: 0.58 },
   historySummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, historyCount: { color: palette.accent, fontSize: 18, fontWeight: '900' }, runCard: { gap: 8 },
   runHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
