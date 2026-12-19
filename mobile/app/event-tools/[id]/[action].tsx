@@ -46,6 +46,8 @@ type Run = {
   participants: RunParticipant[]; votes?: RunVotes;
   videos?: { id: number; name: string; source_key: string; status: string; url?: string | null }[];
 };
+type Replay = { id: number; name: string; url: string };
+type RunPlayback = { title: string; replays: Replay[] };
 type LiveCar = RunParticipant & { run_id?: number | null; scanner?: string | null; eligible: boolean; eligibility_reason?: string | null };
 type OperationData = {
   event: TrackEvent;
@@ -443,7 +445,7 @@ function LiveCarPhoto({ uri, label }: { uri?: string | null; label: string }) {
 
 function LivePanel({ data }: { data: OperationData }) {
   const live = data.live!;
-  const [video, setVideo] = useState<{ url: string; title: string } | null>(null);
+  const [video, setVideo] = useState<RunPlayback | null>(null);
   const activeRuns = new Map((live.active_runs ?? (live.active_run ? [live.active_run] : [])).map(run => [run.id, run]));
   const carsByRun = new Map<number | null, LiveCar[]>();
   for (const car of live.cars) {
@@ -455,39 +457,45 @@ function LivePanel({ data }: { data: OperationData }) {
   return <>
     <Card style={styles.liveCount}><Text style={styles.liveNumber}>{live.count}</Text><Text style={styles.liveLabel}>{live.count === 1 ? 'car on track' : 'cars on track'}</Text><View style={styles.liveDot} /></Card>
     <SectionTitle title="On track now" />
-    {live.cars.length ? [...carsByRun].map(([runId, cars]) => <View key={runId ?? 'unassigned'} style={{ gap: 8 }}>
-      {runId != null ? <Text style={styles.smallCaps}>Run #{runId}</Text> : null}
-      {cars.map(car => <Card key={car.car_id} style={[styles.liveCar, !car.eligible && styles.warningCard]}>
-        <Avatar label={car.driver} uri={car.driver_image_url} />
-        <View style={{ flex: 1 }}>
-          <Text style={styles.personName}>{car.driver}</Text>
-          <Text style={ui.body}>{car.car.label}{car.car.color ? ` · ${car.car.color}` : ''}</Text>
-          <Text style={styles.personEmail}>Entered {dateTimeLabel(car.entered_at)}{car.scanner ? ` · ${car.scanner}` : ''}</Text>
-          {!car.eligible ? <Text style={styles.warningText}>⚠ {car.eligibility_reason || 'Not eligible for track entry'}</Text> : null}
-        </View>
-        <LiveCarPhoto
-          key={car.car_image_url?.includes('X-Amz-Signature=') ? car.car_image_url.split('?')[0] : car.car_image_url}
-          uri={car.car_image_url}
-          label={car.car.label}
-        />
-      </Card>)}
-      {live.voting_enabled && runId != null && activeRuns.has(runId)
-        ? <LiveRunVoting eventId={data.event.id} runId={runId} votes={activeRuns.get(runId)?.votes} />
-        : null}
-    </View>) : <Empty title="Track is clear" detail="Activated cars appear here as soon as they enter." />}
+    {live.cars.length ? [...carsByRun].map(([runId, cars]) => {
+      const run = runId == null ? undefined : activeRuns.get(runId);
+      return <Card key={runId ?? 'unassigned'} style={styles.runCard}>
+        {runId != null ? <View style={styles.runHeading}>
+          <Text style={styles.runNumber}>Run #{runId}</Text>
+          {run ? <Text style={styles.runTime}>{runClock(run.started_at)}</Text> : null}
+        </View> : null}
+        {cars.map(car => <View key={car.car_id} style={[styles.liveCar, !car.eligible && styles.warningCard]}>
+          <Avatar label={car.driver} uri={car.driver_image_url} />
+          <View style={{ flex: 1 }}>
+            <Text style={styles.personName}>{car.driver}</Text>
+            <Text style={ui.body}>{car.car.label}{car.car.color ? ` · ${car.car.color}` : ''}</Text>
+            <Text style={styles.runTime}>In {runClock(car.entered_at)}{car.scanner ? ` · ${car.scanner}` : ''}</Text>
+            {!car.eligible ? <Text style={styles.warningText}>⚠ {car.eligibility_reason || 'Not eligible for track entry'}</Text> : null}
+          </View>
+          <LiveCarPhoto
+            key={car.car_image_url?.includes('X-Amz-Signature=') ? car.car_image_url.split('?')[0] : car.car_image_url}
+            uri={car.car_image_url}
+            label={car.car.label}
+          />
+        </View>)}
+        {live.voting_enabled && run
+          ? <LiveRunVoting eventId={data.event.id} runId={run.id} votes={run.votes} />
+          : null}
+      </Card>;
+    }) : <Empty title="Track is clear" detail="Activated cars appear here as soon as they enter." />}
     <SectionTitle title="Previous runs" />
-    {live.runs.length ? live.runs.map((run, index) => <RunCard key={run.id} run={run} number={live.runs.length - index} compact onVideo={(url, title) => setVideo({ url, title })} />) : <Empty title="No completed runs" detail="Completed sessions will appear here automatically." />}
-    {video ? <RunVideo url={video.url} title={video.title} onClose={() => setVideo(null)} /> : null}
+    {live.runs.length ? live.runs.map((run, index) => <RunCard key={run.id} run={run} number={live.runs.length - index} compact onReplay={setVideo} />) : <Empty title="No completed runs" detail="Completed sessions will appear here automatically." />}
+    {video ? <RunVideo playback={video} onClose={() => setVideo(null)} /> : null}
   </>;
 }
 
 function HistoryPanel({ data }: { data: OperationData }) {
-  const [video, setVideo] = useState<{ url: string; title: string } | null>(null);
+  const [video, setVideo] = useState<RunPlayback | null>(null);
   const runs = data.history!.runs;
   return <>
     <Card style={styles.historySummary}><View><Text style={styles.smallCaps}>{eventDate(data.event.date)}</Text><Text style={styles.cardTitle}>{data.event.name}</Text></View><Text style={styles.historyCount}>{runs.length} run{runs.length === 1 ? '' : 's'}</Text></Card>
-    {runs.length ? runs.map((run, index) => <RunCard key={run.id} run={run} number={runs.length - index} onVideo={(url, title) => setVideo({ url, title })} />) : <Empty title="No runs recorded" detail="Runs tied to this event will appear here." />}
-    {video ? <RunVideo url={video.url} title={video.title} onClose={() => setVideo(null)} /> : null}
+    {runs.length ? runs.map((run, index) => <RunCard key={run.id} run={run} number={runs.length - index} onReplay={setVideo} />) : <Empty title="No runs recorded" detail="Runs tied to this event will appear here." />}
+    {video ? <RunVideo playback={video} onClose={() => setVideo(null)} /> : null}
   </>;
 }
 
@@ -504,16 +512,68 @@ function AnalyticsPanel({ data }: { data: OperationData }) {
   </>;
 }
 
-function RunCard({ run, number, compact = false, onVideo }: { run: Run; number: number; compact?: boolean; onVideo?: (url: string, title: string) => void }) {
-  const readyVideos = (run.videos || []).filter(video => video.status === 'ready' && video.url);
-  const splitVideos = readyVideos.filter(video => video.source_key === 'split-screen');
-  const displayVideos = splitVideos.length ? splitVideos : readyVideos;
-  return <Card style={styles.runCard}><View style={ui.between}><View><Text style={styles.smallCaps}>RUN {number}</Text><Text style={styles.runTime}>{dateTimeLabel(run.started_at)}{run.ended_at ? ` – ${dateTimeLabel(run.ended_at)}` : ' – Active'}</Text></View><Pill text={`${run.participants.length} driver${run.participants.length === 1 ? '' : 's'}`} tone="neutral" /></View>{run.votes ? <View style={styles.voteLine}><Text style={styles.voteUp}>👍 {run.votes.up}</Text><Text style={styles.voteDown}>👎 {run.votes.down}</Text></View> : null}{displayVideos.map(video => <Pressable key={video.id} onPress={() => onVideo?.(video.url!, `Run ${number} · ${video.name}`)} style={styles.videoButton}><SymbolView name={{ ios: 'play.circle.fill', android: 'play.circle.fill', web: 'play.circle.fill' } as any} tintColor={palette.accent} size={23} /><Text style={styles.videoText}>{video.name}</Text></Pressable>)}{!displayVideos.length && run.videos?.length ? <Text style={styles.videoStatus}>Video: {run.videos[0].status.replaceAll('_', ' ')}</Text> : null}<View style={styles.runDrivers}>{run.participants.map(participant => <View key={`${run.id}-${participant.car_id}`} style={styles.runDriver}><Avatar label={participant.driver} uri={participant.driver_image_url} small /><View style={{ flex: 1 }}><Text style={styles.driverName}>{participant.driver}</Text><Text style={styles.driverCar}>{participant.car.label}</Text>{!compact ? <Text style={styles.driverTimes}>In {dateTimeLabel(participant.entered_at)} · Out {participant.exited_at ? dateTimeLabel(participant.exited_at) : '—'}</Text> : null}</View></View>)}</View></Card>;
+function RunCard({ run, number, compact = false, onReplay }: { run: Run; number: number; compact?: boolean; onReplay: (playback: RunPlayback) => void }) {
+  const readyVideos = (run.videos ?? []).flatMap(video =>
+    video.status === 'ready' && video.url ? [{ id: video.id, name: video.name, source: video.source_key, url: video.url }] : [],
+  );
+  const splitVideos = readyVideos.filter(video => video.source === 'split-screen');
+  const replays = splitVideos.length ? splitVideos : readyVideos;
+  const runLabel = `Run ${number}`;
+  return <Card style={styles.runCard}>
+    <View style={styles.runHeader}>
+      <View style={styles.runHeading}>
+        <Text style={styles.runNumber}>{runLabel}</Text>
+        <Text style={styles.runTime}>
+          {run.ended_at ? runTimeRange(run.started_at, run.ended_at) : `${runClock(run.started_at)} · Live`}
+        </Text>
+      </View>
+      {replays.length ? <Pressable
+        style={styles.replayIcon}
+        accessibilityRole="button"
+        accessibilityLabel={replays.length > 1 ? `Choose a replay for ${runLabel}` : `Watch replay for ${runLabel}`}
+        onPress={() => onReplay({ title: runLabel, replays })}
+      >
+        <SymbolView name={{ ios: 'video.fill', android: 'videocam', web: 'videocam' }} tintColor={palette.accent} size={19} accessible={false} />
+      </Pressable> : null}
+    </View>
+    {run.participants.map(participant => <View key={participant.car_id} style={styles.runDriver}>
+      <Avatar label={participant.driver} uri={participant.driver_image_url} small />
+      <View style={{ flex: 1 }}>
+        <Text style={styles.driverName}>{participant.driver}</Text>
+        <Text style={styles.driverCar}>{participant.car.label}</Text>
+        {!compact ? <Text style={styles.runTime}>In {runClock(participant.entered_at)}{participant.exited_at ? ` · Out ${runClock(participant.exited_at)}` : ''}</Text> : null}
+      </View>
+    </View>)}
+    {!replays.length && run.videos?.length
+      ? <Text style={styles.videoStatus}>Video: {run.videos[0].status.replaceAll('_', ' ')}</Text>
+      : null}
+    {run.votes ? <View style={[styles.voteLine, styles.runFooter]}>
+      <Text style={styles.voteUp} accessibilityLabel={`${run.votes.up} thumbs up`}>👍 {run.votes.up}</Text>
+      <Text style={styles.voteDown} accessibilityLabel={`${run.votes.down} thumbs down`}>👎 {run.votes.down}</Text>
+    </View> : null}
+  </Card>;
 }
 
-function RunVideo({ url, title, onClose }: { url: string; title: string; onClose: () => void }) {
+function RunVideo({ playback, onClose }: { playback: RunPlayback; onClose: () => void }) {
+  const [selected, setSelected] = useState<Replay | undefined>(
+    playback.replays.length === 1 ? playback.replays[0] : undefined,
+  );
+  return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
+    <View style={styles.videoModal}>
+      <View style={ui.between}>
+        <Text style={styles.videoTitle}>{selected ? `${playback.title} · ${selected.name}` : `${playback.title} replays`}</Text>
+        <Pressable onPress={onClose} accessibilityRole="button"><Text style={styles.actionText}>Done</Text></Pressable>
+      </View>
+      {selected ? <RunVideoPlayer url={selected.url} /> : <ScrollView contentContainerStyle={styles.waiverChoices}>
+        {playback.replays.map(replay => <Button key={replay.id} title={replay.name} tone="secondary" onPress={() => setSelected(replay)} />)}
+      </ScrollView>}
+    </View>
+  </Modal>;
+}
+
+function RunVideoPlayer({ url }: { url: string }) {
   const player = useVideoPlayer(url, instance => instance.play());
-  return <Modal visible animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}><View style={styles.videoModal}><View style={ui.between}><Text style={styles.videoTitle}>{title}</Text><Pressable onPress={onClose}><Text style={styles.actionText}>Done</Text></Pressable></View><VideoView player={player} style={styles.video} nativeControls contentFit="contain" fullscreenOptions={{ enable: true }} /></View></Modal>;
+  return <VideoView player={player} style={styles.video} nativeControls contentFit="contain" fullscreenOptions={{ enable: true }} />;
 }
 
 type PanelProps = { eventId: string; data: OperationData; onData: (data: OperationData) => void };
@@ -534,7 +594,15 @@ function ScheduleTimeField({ label, value, onChange }: { label: string; value: s
 }
 
 function clockLabel(value?: string | null) { if (!value) return 'Not set'; const [hourValue, minute = '00'] = value.slice(0, 5).split(':'); const hour = Number(hourValue); return `${hour % 12 || 12}:${minute} ${hour < 12 ? 'AM' : 'PM'}`; }
-function dateTimeLabel(value: string) { const normalized = /Z$|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`; return new Date(normalized).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' }); }
+function runClock(value: string) { const normalized = /Z$|[+-]\d\d:\d\d$/.test(value) ? value : `${value}Z`; return new Date(normalized).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); }
+function runTimeRange(start: string, end: string) {
+  const from = runClock(start);
+  const until = runClock(end);
+  const period = /\s+(AM|PM)$/.exec(until)?.[0];
+  if (from === until) return until;
+  const startLabel = period && from.endsWith(period) ? from.slice(0, -period.length) : from;
+  return `${startLabel}–${until}`;
+}
 function shortDate(value: string) { return new Date(`${value}T12:00:00Z`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }); }
 function capacityLabel(capacity: number, availability?: { remaining?: number | null; unlimited?: boolean }) { return capacity === 0 || availability?.unlimited ? 'Unlimited' : `${availability?.remaining ?? capacity} of ${capacity} left`; }
 function inspectionLabel(status: Participant['inspection_status']) { return status === 'passed' ? '✓ Inspection passed' : status === 'needs_attention' ? 'Inspection needs work' : 'Not inspected'; }
@@ -566,12 +634,18 @@ const styles = StyleSheet.create({
   windowCard: { backgroundColor: palette.navy }, smallCaps: { color: palette.accent, fontSize: 10, fontWeight: '900', letterSpacing: 1 }, windowTime: { color: 'white', fontSize: 24, fontWeight: '900', marginVertical: 5 }, classCard: { gap: 10 }, slotCount: { color: palette.muted, fontSize: 12, fontWeight: '800' }, slotRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 10, paddingTop: 11, borderTopWidth: 1, borderTopColor: palette.line }, slotTime: { color: palette.ink, fontWeight: '900' }, inlineActions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 15 },
   laneCard: { flexDirection: 'row', alignItems: 'flex-start', gap: 12 }, laneNumber: { width: 34, height: 34, borderRadius: 11, backgroundColor: palette.navy, alignItems: 'center', justifyContent: 'center' }, laneNumberText: { color: 'white', fontWeight: '900' },
   liveCount: { minHeight: 122, backgroundColor: palette.navy, alignItems: 'center', justifyContent: 'center' }, liveNumber: { color: 'white', fontSize: 45, fontWeight: '900' }, liveLabel: { color: palette.muted, fontWeight: '800' }, liveDot: { position: 'absolute', top: 15, right: 15, width: 10, height: 10, borderRadius: 5, backgroundColor: '#12B76A' }, liveCar: { flexDirection: 'row', alignItems: 'center', gap: 12 }, warningCard: { borderColor: '#FDA29B', backgroundColor: palette.redSoft }, warningText: { color: palette.red, fontSize: 12, fontWeight: '800', marginTop: 5 },
-  votePanel: { gap: 6, paddingBottom: 8 },
+  votePanel: { gap: 6, paddingTop: 8, borderTopWidth: 1, borderTopColor: palette.line },
   liveCarPhoto: { width: 88, height: 62, borderRadius: 10, overflow: 'hidden', backgroundColor: palette.surfaceRaised, alignItems: 'center', justifyContent: 'center' },
   liveCarPhotoImage: { width: '100%', height: '100%' },
   voteAction: { flex: 1, minHeight: 44, borderRadius: 12, borderWidth: 1, borderColor: palette.line, alignItems: 'center', justifyContent: 'center', padding: 6 },
   voteSelected: { borderColor: palette.accent, backgroundColor: palette.accentSoft },
-  historySummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, historyCount: { color: palette.accent, fontSize: 18, fontWeight: '900' }, runCard: { gap: 12 }, runTime: { color: palette.ink, fontSize: 16, fontWeight: '900', marginTop: 3 }, voteLine: { flexDirection: 'row', gap: 14 }, voteUp: { color: palette.green, fontWeight: '900' }, voteDown: { color: palette.red, fontWeight: '900' }, videoButton: { minHeight: 48, borderRadius: 13, paddingHorizontal: 13, backgroundColor: palette.accentSoft, flexDirection: 'row', alignItems: 'center', gap: 9 }, videoText: { color: palette.accent, fontWeight: '900' }, videoStatus: { color: palette.muted, fontSize: 12, textTransform: 'capitalize' }, runDrivers: { borderTopWidth: 1, borderTopColor: palette.line }, runDriver: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingTop: 11 }, driverName: { color: palette.ink, fontSize: 14, fontWeight: '900' }, driverCar: { color: palette.muted, fontSize: 12, marginTop: 1 }, driverTimes: { color: palette.muted, fontSize: 10, marginTop: 2 },
+  historySummary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 }, historyCount: { color: palette.accent, fontSize: 18, fontWeight: '900' }, runCard: { gap: 8 },
+  runHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  runHeading: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: 9, rowGap: 2 },
+  runNumber: { color: palette.ink, fontSize: 20, fontWeight: '900' },
+  runTime: { color: palette.muted, fontSize: 11 },
+  runFooter: { borderTopWidth: 1, borderTopColor: palette.line, paddingTop: 8 },
+  voteLine: { flexDirection: 'row', gap: 14 }, voteUp: { color: palette.green, fontWeight: '900' }, voteDown: { color: palette.red, fontWeight: '900' }, replayIcon: { width: 44, height: 44, justifyContent: 'center', alignItems: 'center', borderRadius: 12, backgroundColor: palette.accentSoft }, videoStatus: { color: palette.muted, fontSize: 12, textTransform: 'capitalize' }, runDriver: { flexDirection: 'row', alignItems: 'center', gap: 10 }, driverName: { color: palette.ink, fontSize: 14, fontWeight: '900' }, driverCar: { color: palette.muted, fontSize: 12, marginTop: 1 },
   videoModal: { flex: 1, backgroundColor: '#0B1220', paddingTop: 64, paddingHorizontal: 18, paddingBottom: 34, gap: 22 }, videoTitle: { color: 'white', flex: 1, fontSize: 17, fontWeight: '900' }, video: { flex: 1, width: '100%', backgroundColor: 'black', borderRadius: 18 },
   chartCard: { gap: 16 }, barRow: { gap: 7 }, barLabel: { color: palette.ink, fontWeight: '800' }, barValue: { color: palette.accent, fontWeight: '900' }, barTrack: { height: 10, borderRadius: 99, overflow: 'hidden', backgroundColor: palette.surfaceRaised }, barFill: { height: '100%', borderRadius: 99, backgroundColor: palette.primary },
 });
