@@ -4773,22 +4773,6 @@ details > summary { font-size: .92rem; }
 .event-owned-header p { margin: 0; color: var(--ui-muted); font-size: .75rem; }.event-owned-header p i { color: var(--brand-accent); }
 .event-owned-header .event-page-kicker { color: var(--brand-accent); }
 .event-owned-heading { min-width: 0; }
-.event-hero-checklist { flex: 0 0 280px; margin-left: auto; padding: 10px 12px; color: var(--ui-text); background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.2); border-radius: 10px; backdrop-filter: blur(8px); }
-.event-hero-checklist header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; font-size: .62rem; }
-.event-hero-checklist header span { color: var(--ui-muted); }
-.event-hero-checklist ol { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 0; padding: 0; list-style: none; }
-.event-hero-checklist li { display: grid; justify-items: center; gap: 3px; color: var(--ui-muted); font-size: .52rem; font-weight: 700; }
-.event-hero-checklist li i { display: grid; width: 22px; height: 22px; background: rgba(255,255,255,.1); border: 1px solid rgba(255,255,255,.18); border-radius: 50%; font-size: .59rem; place-items: center; }
-.event-hero-checklist li.is-complete { color: var(--brand-success); }
-.event-hero-checklist li.is-complete i { color: var(--ui-text); background: var(--brand-success-soft); border-color: var(--brand-success-border); }
-.event-hero-checklist li a,
-.event-hero-checklist li form,
-.event-hero-checklist li button { display: grid; justify-items: center; gap: 3px; margin: 0; padding: 0; color: inherit; background: none; border: 0; font: inherit; text-decoration: none; }
-.event-hero-checklist li button { cursor: pointer; }
-.event-hero-checklist li.is-actionable a,
-.event-hero-checklist li.is-actionable button { color: var(--brand-accent); }
-.event-hero-checklist li.is-actionable a:hover,
-.event-hero-checklist li.is-actionable button:hover { color: var(--ui-text); }
 .event-owned-page .event-hub-nav,.event-owned-page .driver-event-progress,.event-owned-page .event-hub-panel { margin-top: 0; }
 .event-hub-nav { position: sticky; top: 10px; z-index: 12; display: flex; align-items: center; gap: 5px; width: fit-content; margin: 12px auto 0; padding: 5px; background: var(--ui-surface); border: 1px solid var(--ui-border); border-radius: 999px; box-shadow: 0 8px 24px rgba(16,24,40,.09); backdrop-filter: blur(10px); }
 .event-hub-nav a { display: inline-flex; align-items: center; gap: 5px; padding: 7px 11px; color: var(--ui-muted); border-radius: 999px; font-size: .68rem; font-weight: 750; text-decoration: none; }
@@ -4962,7 +4946,6 @@ details > summary { font-size: .92rem; }
   .driver-event-progress li:not(:last-child)::after { top: 34px; bottom: -18px; left: 16px; right: auto; width: 2px; height: auto; }
   .event-owned-header { flex-wrap: wrap; }
   .event-owned-heading { flex: 1; }
-  .event-hero-checklist { flex: 1 0 100%; margin-left: 0; }
   .event-hub-panel { padding: 18px 16px; }
   .event-hub-nav { top: 66px; max-width: 100%; }
 }

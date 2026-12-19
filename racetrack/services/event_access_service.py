@@ -4,7 +4,7 @@ from datetime import datetime
 from sqlalchemy import or_
 from sqlalchemy.orm import selectinload
 
-from ..models import DriverTicketOrder, Event, EventRegistration, PrivateRentalBooking, SpectatorOrder, SpectatorOrderItem
+from ..models import DriverTicketOrder, Event, EventRegistration, Inspection, PrivateRentalBooking, SpectatorOrder, SpectatorOrderItem
 from .payment_service import effective_payment_status
 
 
@@ -36,6 +36,21 @@ class EventAccess:
         if self.spectators:
             return "Spectator ticket purchased" if self.spectators == 1 else "Spectator tickets purchased"
         return "No tickets yet"
+
+
+def registration_inspection_status(registration):
+    inspection = Inspection.query.filter_by(event_registration_id=registration.id).first()
+    if inspection is None:
+        return "not_started"
+    return "passed" if inspection.passed else "needs_attention"
+
+
+def driver_event_checklist(registration, waiver_status):
+    return {
+        "waiver": waiver_status,
+        "checked_in": registration.checked_in_at is not None,
+        "inspection": registration_inspection_status(registration),
+    }
 
 
 def event_access_for_driver(user_id, *, event_id=None, from_date=None):

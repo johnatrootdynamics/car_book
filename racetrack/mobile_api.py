@@ -118,7 +118,9 @@ from .services.ticket_service import (
     normalize_ticket_code,
     ticket_verification_url,
 )
-from .services.event_access_service import EventAccess, event_access_for_driver
+from .services.event_access_service import (
+    EventAccess, driver_event_checklist, event_access_for_driver, registration_inspection_status,
+)
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states, visible_community_run_posts
 from .services.rental_calendar_service import (
@@ -3100,7 +3102,9 @@ def driver_event(event_id):
         else None
     )
     if registration:
-        result["waiver_status"], _ = event_waiver_status(event, user.id)
+        waiver_status, _ = event_waiver_status(event, user.id)
+        result["waiver_status"] = waiver_status
+        result["checklist"] = driver_event_checklist(registration, waiver_status)
     if registration and event.event_date >= _local_today() and confirmed_private_rental(event):
         result["registration"]["qr_value"] = ticket_verification_url(registration.checkin_code)
     vendor_items = (
@@ -6898,13 +6902,6 @@ def staff_settings_staff_role(employee_id):
     return jsonify({"settings": _staff_settings_payload(g.mobile_user)})
 
 
-def _inspection_state(registration):
-    inspection = Inspection.query.filter_by(event_registration_id=registration.id).first()
-    if not inspection:
-        return "not_started"
-    return "passed" if inspection.passed else "needs_attention"
-
-
 def _mobile_gate_ticket(ticket):
     payload = {
         "code": ticket.code,
@@ -6917,7 +6914,7 @@ def _mobile_gate_ticket(ticket):
     }
     if ticket.kind == "driver":
         payload.update(car=_car_payload(ticket.record.car), registration_id=ticket.record.id,
-                       inspection_state=_inspection_state(ticket.record))
+                       inspection_state=registration_inspection_status(ticket.record))
     return payload
 
 
@@ -7045,7 +7042,7 @@ def _inspection_detail(registration):
             for rule in rules
         ],
         "notes": inspection.notes if inspection else "",
-        "status": _inspection_state(registration),
+        "status": registration_inspection_status(registration),
     }
 
 

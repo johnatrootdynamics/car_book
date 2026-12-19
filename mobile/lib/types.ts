@@ -32,6 +32,11 @@ export type TrackEvent = {
 
 export type EventDetail = TrackEvent & {
   can_manage_guests?: boolean;
+  checklist?: {
+    waiver: 'signed' | 'missing' | 'not_required';
+    checked_in: boolean;
+    inspection: 'passed' | 'needs_attention' | 'not_started';
+  };
   tickets?: EventPass[];
   registration?: { checked_in_at: string | null; ticket_code: string; car: { label: string }; qr_value?: string } | null;
   vendors?: { id: number | null; business_name: string }[];

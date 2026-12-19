@@ -112,7 +112,7 @@ from .services.rental_invite_service import (
 from .services.rental_calendar_service import (
     customer_rental_slots, lock_rental_track, refresh_rental_calendar, rental_day_is_unavailable, rental_today,
 )
-from .services.event_access_service import event_access_for_driver
+from .services.event_access_service import driver_event_checklist, event_access_for_driver
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states, visible_community_run_posts
 from .services.track_time import format_track_time
@@ -1771,19 +1771,10 @@ def event_hub(event_id):
             if waiver_state == "missing" and not waiver and template:
                 waiver = assign_event_waiver(event, current_user.id, template)
             db.session.commit()
-        waiver_complete = waiver_state in {"signed", "not_required"}
-        pending_waiver = waiver if not waiver_complete else None
-        inspection = (
-            Inspection.query.filter_by(event_registration_id=registration.id).first()
-            if registration
-            else None
-        )
         driver_event_status = {
             "registration": registration,
-            "waiver_complete": waiver_complete,
-            "pending_waiver": pending_waiver,
-            "checked_in": bool(registration and registration.checked_in_at),
-            "inspection": inspection,
+            "pending_waiver": waiver if waiver_state == "missing" else None,
+            "checklist": driver_event_checklist(registration, waiver_state),
         }
         driver_class_record = TrackDriverClass.query.filter_by(
             track_id=event.track_id,

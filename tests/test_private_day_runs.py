@@ -99,6 +99,9 @@ class PrivateDayRunsTest(unittest.TestCase):
         guest = self.client.get(self.private_day, headers=self.headers["guest"]).json["event"]
         self.assertFalse(guest["can_edit_private_day"])
         self.assertEqual(guest["guest_notes"], "Meet at the paddock.")
+        self.assertEqual(guest["checklist"], {"waiver": "not_required", "checked_in": False, "inspection": "not_started"})
+        owner = self.client.get(self.private_day, headers=self.headers["owner"]).json["event"]
+        self.assertEqual(owner["checklist"], {"waiver": "not_required", "checked_in": True, "inspection": "passed"})
         with self.app.app_context():
             event = db.session.get(Event, self.event_id)
             booking = db.session.get(PrivateRentalBooking, self.booking_id)
@@ -110,6 +113,7 @@ class PrivateDayRunsTest(unittest.TestCase):
         self.assertEqual(page.status_code, 200)
         self.assertIn(b"Edit private day", page.data)
         self.assertIn(b"Run history", page.data)
+        self.assertIn(b"4 of 4 complete", page.data)
         token = PageMarkup(page.get_data(as_text=True)).csrf_token
         result = self.client.post(f"/user/events/{self.event_id}/private-details", base_url=self.origin,
                                   headers={"Referer": self.origin + self.web_day},

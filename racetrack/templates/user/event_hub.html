@@ -1,13 +1,9 @@
 {% extends "base.html" %}
 {% block page_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218-checklist') }}">
 <script src="{{ url_for('static', filename='event-qr.js', v='20261218') }}" defer></script>
 {% endblock %}
 {% block content %}
-{% if driver_event_status %}
-  {% set inspection = driver_event_status.inspection %}
-  {% set completed_count = ([true, driver_event_status.waiver_complete, driver_event_status.checked_in, inspection and inspection.passed]|select|list|length) %}
-{% endif %}
 <div class="spectator-detail-page event-owned-page">
   <nav class="spectator-detail-nav" aria-label="Event navigation">
     <a href="{{ url_for('user.spectator_events', view='mine') }}"><i class="bi bi-chevron-left" aria-hidden="true"></i> My events</a>
@@ -42,24 +38,48 @@
         </details>
       {% endif %}
     </div>
-    {% if driver_event_status %}
-      <aside class="event-hero-checklist event-hub-section" id="event-status" aria-label="Event checklist: {{ completed_count }} of 4 complete">
-        <header><strong>Checklist</strong><span>{{ completed_count }}/4</span></header>
-        <ol>
-          <li class="is-complete"><i class="bi bi-check-lg"></i><span>Ticket</span></li>
-          <li class="{{ 'is-complete' if driver_event_status.waiver_complete else 'is-actionable' }}">
-            {% if not driver_event_status.waiver_complete and driver_event_status.pending_waiver %}
-              {% set waiver = driver_event_status.pending_waiver %}
-              {% if waiver.boldsign_document_id %}<a href="{{ url_for('waiver.driver_sign_waiver', driver_waiver_id=waiver.id) }}" aria-label="Sign waiver"><i class="bi bi-file-earmark-text"></i><span>Sign waiver</span></a>
-              {% else %}<form method="post" action="{{ url_for('waiver.send_driver_waiver', waiver_template_id=waiver.waiver_template_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="event_id" value="{{ event.id }}"><button type="submit" aria-label="Sign waiver"><i class="bi bi-file-earmark-text"></i><span>Sign waiver</span></button></form>{% endif %}
-            {% else %}<i class="bi {{ 'bi-check-lg' if driver_event_status.waiver_complete else 'bi-file-earmark-text' }}"></i><span>Waiver</span>{% endif %}
-          </li>
-          <li class="{{ 'is-complete' if driver_event_status.checked_in else '' }}"><i class="bi {{ 'bi-check-lg' if driver_event_status.checked_in else 'bi-qr-code-scan' }}"></i><span>Check-in</span></li>
-          <li class="{{ 'is-complete' if inspection and inspection.passed else '' }}"><i class="bi {{ 'bi-check-lg' if inspection and inspection.passed else 'bi-wrench-adjustable' }}"></i><span>Inspect</span></li>
-        </ol>
-      </aside>
-    {% endif %}
   </header>
+  {% if driver_event_status %}
+    {% set checklist = driver_event_status.checklist %}
+    {% set waiver = driver_event_status.pending_waiver %}
+    {% set waiver_complete = checklist.waiver != 'missing' %}
+    {% set inspection_complete = checklist.inspection == 'passed' %}
+    {% set steps = [
+      ('Ticket', 'Confirmed', 'ticket-perforated', true, false),
+      ('Waiver', {'signed': 'Signed', 'not_required': 'Not required', 'missing': 'Signature needed'}[checklist.waiver], 'file-earmark-text', waiver_complete, not waiver_complete),
+      ('Check-in', 'Checked in' if checklist.checked_in else 'Pending', 'qr-code-scan', checklist.checked_in, false),
+      ('Inspection', {'passed': 'Passed', 'needs_attention': 'Needs attention', 'not_started': 'Pending'}[checklist.inspection], 'wrench-adjustable', inspection_complete, checklist.inspection == 'needs_attention'),
+    ] %}
+    <section class="event-checklist event-hub-section" id="event-status" aria-labelledby="event-checklist-title">
+      <header>
+        <h2 id="event-checklist-title">Event checklist</h2>
+        <span>{{ 1 + waiver_complete|int + checklist.checked_in|int + inspection_complete|int }} of {{ steps|length }} complete</span>
+      </header>
+      <ol>
+        {% for label, status, icon, complete, attention in steps %}
+          <li class="event-checklist-step{% if complete %} is-complete{% elif attention %} needs-attention{% endif %}">
+            <i class="bi bi-{{ 'check-lg' if complete else icon }}" aria-hidden="true"></i>
+            <div>
+              <strong>{{ label }}</strong>
+              {% if label == 'Waiver' and waiver %}
+                {% if waiver.boldsign_document_id %}
+                  <a href="{{ url_for('waiver.driver_sign_waiver', driver_waiver_id=waiver.id) }}">Sign waiver</a>
+                {% else %}
+                  <form method="post" action="{{ url_for('waiver.send_driver_waiver', waiver_template_id=waiver.waiver_template_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="event_id" value="{{ event.id }}">
+                    <button type="submit">Sign waiver</button>
+                  </form>
+                {% endif %}
+              {% else %}
+                <span>{{ status }}</span>
+              {% endif %}
+            </div>
+          </li>
+        {% endfor %}
+      </ol>
+    </section>
+  {% endif %}
   <section class="event-hub-panel event-hub-section" id="event-tickets" aria-labelledby="event-tickets-title">
     <header class="event-hub-panel-head">
       <div><h3 id="event-tickets-title">Your tickets</h3></div>

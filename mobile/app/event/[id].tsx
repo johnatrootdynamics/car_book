@@ -3,10 +3,11 @@ import { SymbolView } from 'expo-symbols';
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { AttendeeEventTools } from '@/components/AttendeeEventTools';
+import { EventChecklist } from '@/components/EventChecklist';
 import { DriverEventActions, EventOverview } from '@/components/EventInformation';
 import { EventPasses } from '@/components/EventPasses';
-import { EventWaiverAction } from '@/components/EventWaiverAction';
+import { EventSectionNav } from '@/components/EventSectionNav';
+import { PrivateDayDetails } from '@/components/PrivateDayDetails';
 import { Button, Card, Empty, Hero, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { eventDate } from '@/lib/format';
 import { palette } from '@/lib/theme';
@@ -17,7 +18,7 @@ type EventTool = {
   title: string;
   detail: string;
   symbol: string;
-  action?: 'general' | 'participants' | 'schedule' | 'lanes' | 'live' | 'history' | 'analytics';
+  action?: 'general' | 'participants' | 'schedule' | 'lanes' | 'analytics';
   native?: 'scanner';
 };
 
@@ -53,8 +54,6 @@ export default function EventDetailScreen() {
     { title: 'Participants', detail: 'Drivers, cars, classes, waivers, and status', symbol: 'person.2.fill', action: 'participants' },
     { title: 'Schedule', detail: 'Run times and class slots for this event', symbol: 'clock.fill', action: 'schedule' },
     { title: 'Lineup lanes', detail: 'Staging lanes and driver instructions', symbol: 'signpost.right.fill', action: 'lanes' },
-    { title: 'Live track', detail: 'Current sessions, run groups, and timing', symbol: 'flag.checkered', action: 'live' },
-    { title: 'Run history', detail: 'Completed sessions, participants, votes, and video', symbol: 'clock.arrow.circlepath', action: 'history' },
     ...(account.role === 'office_staff' ? [
       { title: 'Analytics', detail: 'Registration trends and class distribution', symbol: 'chart.bar.fill', action: 'analytics' as const },
     ] : []),
@@ -69,8 +68,10 @@ export default function EventDetailScreen() {
     router.push({ pathname: '/event-tools/[id]/[action]', params: { id: String(event.id), action: tool.action } });
   };
 
-  return <Screen>
+  const showSections = account?.type === 'employee' || event.can_view_live_track;
+  return <Screen header={showSections ? <EventSectionNav eventId={String(event.id)} active="overview" /> : undefined}>
     <Hero eyebrow={event.type === 'private' ? 'Private rental' : event.track.name} title={event.name} subtitle={`${eventDate(event.date)} · ${event.track.location}`} />
+    {account?.type === 'user' ? <EventChecklist event={event} /> : null}
     {account?.type === 'user' ? <EventPasses key={event.id} event={event} /> : null}
     <EventOverview event={event}>
       {account?.type === 'employee' ? <View style={styles.ticketSummary}>
@@ -82,7 +83,6 @@ export default function EventDetailScreen() {
           </View>)}
         </View>
       </View> : null}
-      {account?.type === 'user' && !event.is_past ? <EventWaiverAction event={event} /> : null}
     </EventOverview>
 
     {account?.type === 'employee' ? <>
@@ -96,7 +96,7 @@ export default function EventDetailScreen() {
       </Card>
     </> : null}
 
-    {account?.type === 'user' ? <AttendeeEventTools key={event.id} event={event}
+    {account?.type === 'user' ? <PrivateDayDetails key={event.id} event={event}
       onDetailsSaved={details => setEvent(current => current ? { ...current, ...details } : current)} /> : null}
     {account?.type === 'user' ? <DriverEventActions key={event.id} event={event} /> : null}
   </Screen>;

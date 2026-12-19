@@ -164,6 +164,10 @@ class EventWaiverReplacementTest(unittest.TestCase):
         self.assertEqual({ticket["code"] for ticket in event["tickets"]}, {
             "DRT-WAIVER-OLD", "TKT-EVENT-ACCESS-0", "TKT-EVENT-ACCESS-1",
         })
+        self.assertEqual(event["checklist"], {"waiver": "signed", "checked_in": False, "inspection": "not_started"})
+        unowned = self.client.get(f"{self.api}/driver/events/{self.other_event_id}", headers=headers).json["event"]
+        self.assertFalse(unowned["can_view_live_track"])
+        self.assertNotIn("checklist", unowned)
 
         self.browser_login("driver")
         listing = self.client.get("/user/spectator/events", base_url=self.origin).get_data(as_text=True)
@@ -181,6 +185,8 @@ class EventWaiverReplacementTest(unittest.TestCase):
         response = self.client.get(path, base_url=self.origin, follow_redirects=True)
         page = response.get_data(as_text=True)
         self.assertEqual(response.status_code, 200)
+        self.assertIn('id="event-checklist-title">Event checklist', page)
+        self.assertIn("2 of 4 complete", page)
         self.assertIn('id="event-tickets"', page)
         self.assertIn('id="buy-tickets"', page)
         self.assertIn("TKT-EVENT-ACCESS-0", page)
@@ -214,6 +220,14 @@ class EventWaiverReplacementTest(unittest.TestCase):
         self.assertIn('href="/user/spectator/events?view=mine" aria-current="page">My events', my_events)
         self.assertIn('class="spectator-event-row owned-event-link is-public-day"', my_events)
         self.assertIn('class="owned-event-type">Public day', my_events)
+
+        with self.app.app_context():
+            order = SpectatorOrder.query.filter_by(order_number="EVENT-ACCESS-3").one()
+            order.provider_transaction_id = "capture-spectator-only"
+            db.session.commit()
+        spectator = self.client.get(f"{self.api}/driver/events/{self.other_event_id}", headers=headers).json["event"]
+        self.assertTrue(spectator["can_view_live_track"])
+        self.assertNotIn("checklist", spectator)
 
     def test_replacement_requires_office_access_same_track_confirmation_and_current_revision(self):
         self.assertEqual(self.replace(self.new_template, role="staff").status_code, 403)
@@ -260,6 +274,9 @@ class EventWaiverReplacementTest(unittest.TestCase):
 
         driver_event = self.client.get(f"{self.api}/driver/events/{self.event_id}", headers=self.headers["driver"])
         self.assertEqual(driver_event.json["event"]["waiver_status"], "missing")
+        self.assertEqual(driver_event.json["event"]["checklist"], {
+            "waiver": "missing", "checked_in": False, "inspection": "not_started",
+        })
         rejected = self.client.post(
             f"{self.api}/staff/events/{self.event_id}/participants/{self.reg_id}/check-in",
             headers=self.headers["staff"],
@@ -268,6 +285,7 @@ class EventWaiverReplacementTest(unittest.TestCase):
 
         page = self.client.get(f"/user/events/{self.event_id}/my-event", base_url=self.origin)
         self.assertIn(b"Sign waiver", page.data)
+        self.assertIn(b"1 of 4 complete", page.data)
         token = PageMarkup(page.get_data(as_text=True)).csrf_token
         self.browser_post(f"/driver/waivers/{self.old_template}/send", token, event_id=self.event_id)
         send.assert_not_called()

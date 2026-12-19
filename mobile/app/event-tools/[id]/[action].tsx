@@ -1,10 +1,11 @@
-import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Image, Modal, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { NativeDateTimeField } from '@/components/planning';
+import { EventSectionNav } from '@/components/EventSectionNav';
 import { Button, Card, Empty, Field, Loading, Screen, SectionTitle, ui } from '@/components/ui';
 import { dateFromValue, dateValue } from '@/lib/calendar';
 import { eventDate, money } from '@/lib/format';
@@ -107,7 +108,9 @@ export default function EventOperationScreen() {
   if (!data) return <Screen><Empty title="Unable to load event tool" detail={error || 'Try again in a moment.'} /><Button title="Try again" onPress={() => load()} /></Screen>;
   const copy = actionCopy[action];
 
-  return <Screen>
+  const eventSection = action === 'live' || action === 'history' ? action : null;
+  return <Screen header={eventSection ? <EventSectionNav eventId={String(data.event.id)} active={eventSection} /> : undefined}>
+    {eventSection ? <Stack.Screen options={{ title: 'Event details' }} /> : null}
     <View style={styles.heading}>
       <Text style={styles.eyebrow}>{attendeeView && action === 'live' ? 'LIVE TRACK' : copy.eyebrow.toUpperCase()}</Text>
       <Text style={styles.title}>{copy.title}</Text>

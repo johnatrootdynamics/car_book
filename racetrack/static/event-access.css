@@ -19,6 +19,87 @@
   background: var(--brand-success-soft);
 }
 .event-owned-heading .event-access-status { margin-bottom: .25rem; }
+.event-checklist {
+  padding: clamp(14px, 2.4vw, 24px);
+  background: var(--ui-surface);
+  border: 1px solid var(--ui-border);
+  border-radius: 12px;
+  container-type: inline-size;
+}
+.event-checklist > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px 14px;
+  margin-bottom: 14px;
+}
+.event-checklist > header h2 { margin: 0; color: var(--ui-text); font-size: 1.25rem; }
+.event-checklist > header span { color: var(--ui-muted); font-size: .875rem; font-weight: 700; }
+.event-checklist ol {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.event-checklist-step {
+  --step-tone: var(--ui-muted);
+  --step-surface: var(--ui-surface);
+  --step-border: var(--ui-border);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  min-height: 72px;
+  padding: 10px 12px;
+  background: var(--ui-surface-soft);
+  border: 1px solid var(--step-border);
+  border-radius: 9px;
+}
+.event-checklist-step.is-complete {
+  --step-tone: var(--brand-success);
+  --step-surface: var(--brand-success-soft);
+}
+.event-checklist-step.needs-attention {
+  --step-tone: var(--brand-danger);
+  --step-surface: var(--brand-danger-soft);
+  --step-border: var(--brand-danger-border);
+  background: var(--step-surface);
+}
+.event-checklist-step > i {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  color: var(--step-tone);
+  background: var(--step-surface);
+  border-radius: 9px;
+  font-size: 1.125rem;
+}
+.event-checklist-step > div { min-width: 0; color: var(--step-tone); font-size: .875rem; }
+.event-checklist-step strong { display: block; color: var(--ui-text); font-size: 1rem; }
+.event-checklist-step form { margin: 0; }
+.event-checklist-step a,
+.event-checklist-step button {
+  display: inline-block;
+  padding: 3px 0;
+  color: var(--step-tone);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-weight: 800;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.event-checklist-step a:hover,
+.event-checklist-step button:hover { color: var(--ui-text); }
+@container (max-width: 680px) {
+  .event-checklist ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .event-checklist-step { gap: 8px; padding-inline: 9px; }
+  .event-checklist-step > i { width: 28px; height: 32px; }
+}
 .ui-system .driver-events-header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
