@@ -13,9 +13,9 @@ from racetrack.employee_routes import employee_bp
 from racetrack.mobile_api import _access_token, mobile_api_bp
 from racetrack.models import (
     Car, DriverTicketOrder, DriverWaiver, Employee, Event, EventRegistration, Inspection,
-    SpectatorOrder, SpectatorOrderItem, Track, TrackWaiverTemplate, User, db,
+    RfidTag, ScannerDevice, SpectatorOrder, SpectatorOrderItem, Track, TrackWaiverTemplate, User, db,
 )
-from racetrack.scanner_api import _driver_eligibility
+from racetrack.scanner_api import _driver_eligibility, _token_serializer, scanner_api_bp
 from racetrack.security import credential_fingerprint
 from racetrack.services.demo_data_service import create_demo_track
 from racetrack.services.rental_calendar_service import rental_today
@@ -317,6 +317,57 @@ class EventWaiverReplacementTest(unittest.TestCase):
             replacement.status = "signed"
             db.session.commit()
             self.assertEqual(_driver_eligibility(reg.event, tag), (True, None))
+
+    def test_live_track_flags_unchecked_uninspected_driver_until_successful_rescan(self):
+        self.app.register_blueprint(scanner_api_bp)
+        csrf.exempt(scanner_api_bp)
+        self.browser_login("office")
+        with self.app.app_context():
+            registration = db.session.get(EventRegistration, self.reg_id)
+            scanner = ScannerDevice(device_uuid="entry-alert-test", track_id=self.track_id,
+                                    role="track_entrance", status="active")
+            db.session.add_all([
+                scanner,
+                RfidTag(epc="E2801234", public_serial="TEST-ENTRY-ALERT", activation_code_hash="test",
+                        car_id=registration.car_id, status="active"),
+            ])
+            db.session.commit()
+            headers = {"Authorization": f"Bearer {_token_serializer().dumps(scanner.device_uuid)}"}
+            car_id = registration.car_id
+            driver = f"{registration.car.owner.first_name} {registration.car.owner.last_name}"
+
+        def scan(event_uuid):
+            with patch("racetrack.scanner_api._event_for_observation",
+                       side_effect=lambda *_: db.session.get(Event, self.event_id)):
+                response = self.client.post("/api/v1/scanners/observations", headers=headers, json={
+                    "event_id": event_uuid, "epc": "E2801234", "observed_at": datetime.utcnow().isoformat() + "Z",
+                })
+            self.assertEqual(response.status_code, 200)
+            return response.json["results"][0]
+
+        live_url = f"/employee/events/{self.event_id}/live-track/data"
+        self.assertEqual(scan("denied")["status"], "denied")
+        data = self.client.get(live_url, base_url=self.origin).json
+        self.assertEqual(data["count"], 0)
+        self.assertEqual(len(data["entry_alerts"]), 1)
+        alert = data["entry_alerts"][0]
+        self.assertEqual((alert["car_id"], alert["driver"]), (car_id, driver))
+        self.assertEqual(alert["issues"], [
+            "Driver has not checked in", "Event inspection has not been passed",
+        ])
+
+        with self.app.app_context():
+            registration = db.session.get(EventRegistration, self.reg_id)
+            registration.checked_in_at = datetime.utcnow()
+            employee = Employee.query.filter_by(track_id=self.track_id, role="office_staff").first()
+            db.session.add(Inspection(event_registration_id=registration.id,
+                                      inspected_by_employee_id=employee.id, passed=True))
+            db.session.commit()
+
+        self.assertEqual(scan("accepted")["status"], "accepted")
+        data = self.client.get(live_url, base_url=self.origin).json
+        self.assertEqual(data["count"], 1)
+        self.assertEqual(data["entry_alerts"], [])
 
     @patch("racetrack.waiver_routes.get_document_status")
     @patch("racetrack.waiver_routes.get_embedded_signing_link")

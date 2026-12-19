@@ -528,10 +528,26 @@ def live_track_data(event_id):
     states = TrackCarStatus.query.filter_by(
         track_id=active_track_id(), event_id=event.id, is_on_track=True
     ).order_by(TrackCarStatus.changed_at.asc()).all()
+    blocked_entries = (
+        TrackCarStatus.query.join(ScannerObservation, TrackCarStatus.last_observation_id == ScannerObservation.id)
+        .filter(
+            TrackCarStatus.track_id == event.track_id,
+            TrackCarStatus.event_id == event.id,
+            TrackCarStatus.changed_at >= datetime.utcnow() - timedelta(minutes=2),
+            ScannerObservation.result == "denied",
+        )
+        .order_by(TrackCarStatus.changed_at.desc())
+        .all()
+    )
     completed_runs = TrackRun.query.filter_by(
         track_id=active_track_id(), event_id=event.id, status="completed"
     ).order_by(TrackRun.ended_at.desc()).limit(12).all()
-    return jsonify(count=len(states), event_is_past=event_has_ended(event), cars=[{
+    return jsonify(count=len(states), event_is_past=event_has_ended(event), entry_alerts=[{
+        "car_id": state.car_id,
+        "car": f"{state.car.car_year} {state.car.make} {state.car.model}",
+        "driver": f"{state.car.owner.first_name} {state.car.owner.last_name}",
+        "issues": state.eligibility_reason.split("; ") if state.eligibility_reason else ["Entry requirements not met"],
+    } for state in blocked_entries], cars=[{
         "car_id": state.car_id,
         "car": f"{state.car.car_year} {state.car.make} {state.car.model}",
         "color": state.car.color,

@@ -146,7 +146,8 @@ class PrivateDayRunsTest(unittest.TestCase):
             "event_id": "uninspected-entry", "epc": "BEEF02", "observed_at": "2026-12-19T02:53:57Z",
         })
         self.assertEqual(observation.json["results"][0]["status"], "denied")
-        self.assertEqual(observation.json["results"][0]["reason"], "Event inspection has not been passed")
+        denied_reason = "Driver has not checked in; Event inspection has not been passed"
+        self.assertEqual(observation.json["results"][0]["reason"], denied_reason)
 
         self.browser_login("owner")
         driver_page = self.client.get(self.web_day, base_url=self.origin)
@@ -166,7 +167,7 @@ class PrivateDayRunsTest(unittest.TestCase):
         self.assertIn(b"data-live-event-status>Event</span>", staff_live.data)
         self.assertIn(b'timeZone: "America/New_York"', staff_live.data)
         scanner_feed = self.client.get("/employee/scanners/data", base_url=self.origin).json["observations"]
-        self.assertEqual(scanner_feed[0]["reason"], "Event inspection has not been passed")
+        self.assertEqual(scanner_feed[0]["reason"], denied_reason)
         self.assertEqual(live_data.json["count"], 0)
         self.assertFalse(live_data.json["event_is_past"])
         with patch("racetrack.services.track_time.track_now", return_value=before_end.replace(hour=23, minute=31)):

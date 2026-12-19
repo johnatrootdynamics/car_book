@@ -96,9 +96,10 @@ def _driver_eligibility(event, tag):
     ).first()
     if not registration:
         return False, "Driver is not registered for this event"
+    issues = []
     if event.event_type == "private":
         if not confirmed_private_rental(event):
-            return False, "Private day booking is not confirmed"
+            issues.append("Private day booking is not confirmed")
     else:
         ticket = DriverTicketOrder.query.filter_by(
             event_id=event.id, user_id=tag.car.user_id, car_id=tag.car_id
@@ -107,16 +108,18 @@ def _driver_eligibility(event, tag):
             ticket.payment_status, ticket.payment_method,
             ticket.amount_cents, ticket.provider_transaction_id,
         ):
-            return False, "Driver ticket is not paid"
+            issues.append("Driver ticket is not paid" if ticket else "Driver ticket is missing")
     waiver_state, _ = event_waiver_status(
         event, registration.user_id, lock=True, replacement_only=event.event_type != "private",
     )
     if waiver_state == "missing":
-        return False, "Driver must sign the new event waiver" if event.waiver_revision else "Driver must sign the event waiver"
+        issues.append("Driver must sign the new event waiver" if event.waiver_revision else "Driver must sign the event waiver")
+    if not registration.checked_in_at:
+        issues.append("Driver has not checked in")
     inspection = Inspection.query.filter_by(event_registration_id=registration.id).first()
     if not inspection or not inspection.passed:
-        return False, "Event inspection has not been passed"
-    return True, None
+        issues.append("Event inspection has not been passed")
+    return not issues, "; ".join(issues) or None
 
 
 def _record_run_transition(device, tag, desired_state, observed_at, event, eligible):
