@@ -115,7 +115,7 @@ from .services.event_access_service import driver_event_checklist, event_access_
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import expire_stale_track_states, visible_community_run_posts
 from .services.run_vote_service import record_run_vote, run_vote_summary
-from .services.track_time import format_track_time
+from .services.track_time import event_has_ended, format_track_time, track_now
 from .services.ticket_service import (
     code_qr_png,
     ensure_order_ticket_codes,
@@ -1875,10 +1875,18 @@ def spectator_events():
         owned = Event.query.options(selectinload(Event.track)).filter(Event.id.in_(list(admission))).order_by(
             Event.event_date, Event.event_start_time, Event.id,
         ).all()
+        now = track_now()
+        upcoming = []
+        previous = []
+        for event in owned:
+            if event_has_ended(event, now=now):
+                previous.append(event)
+            else:
+                upcoming.append(event)
         return render_template(
             "user/my_events.html",
-            upcoming=[event for event in owned if event.event_date >= today],
-            past=[event for event in reversed(owned) if event.event_date < today],
+            upcoming=upcoming,
+            previous=previous[::-1],
             admission=admission,
         )
     q = (request.args.get("q") or "").strip()
@@ -3017,15 +3025,16 @@ def _attendee_run_signature(runs):
     ]
 
 
-def _attendee_run_version(runs, voting_enabled):
+def _attendee_run_version(runs, voting_enabled, *, event_ended=False):
     # Invalidate fragments already open in browsers from before the username-only display.
-    payload = ["public-usernames", bool(voting_enabled), _attendee_run_signature(runs)]
+    payload = ["public-usernames", bool(voting_enabled), event_ended, _attendee_run_signature(runs)]
     serialized = json.dumps(payload, separators=(",", ":"), sort_keys=True)
     return hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:20]
 
 
 def _attendee_live_context(event):
     expire_stale_track_states(event.track_id)
+    event_ended = event_has_ended(event)
     run_query = (
         TrackRun.query.options(
             selectinload(TrackRun.participants).selectinload(TrackRunParticipant.car),
@@ -3051,12 +3060,13 @@ def _attendee_live_context(event):
     displayed_runs = active_runs + completed_runs
     vote_summary = {run.id: run_vote_summary(run, current_user.id) for run in displayed_runs}
     return {
+        "event_ended": event_ended,
         "active_runs": active_runs,
         "completed_runs": completed_runs,
         "shared_run_ids": shared_run_ids,
         "vote_summary": vote_summary,
         "current_version": _attendee_run_version(
-            active_runs, event.run_voting_enabled
+            active_runs, event.run_voting_enabled, event_ended=event_ended,
         ),
         "history_version": _attendee_run_version(
             completed_runs, event.run_voting_enabled

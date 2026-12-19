@@ -24,6 +24,7 @@ export type TrackEvent = {
   has_event_access?: boolean;
   ticket_status?: string;
   is_past?: boolean;
+  has_ended?: boolean;
   can_view_live_track?: boolean;
   can_edit_private_day?: boolean;
   guest_notes?: string | null;

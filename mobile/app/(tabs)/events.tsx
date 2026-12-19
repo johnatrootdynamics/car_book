@@ -27,6 +27,7 @@ const dayColors = {
   public: { background: palette.accentSoft, border: '#3A618B', ink: palette.accent, label: 'Public day' },
   private: { background: '#35274E', border: '#6A5288', ink: '#C4B5FD', label: 'Private day' },
 };
+const previousDayColors = { background: '#262d39', border: '#4b5565', ink: '#b8c3d2' };
 const dateBadge = new Intl.DateTimeFormat('en-US', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 const weekday = new Intl.DateTimeFormat('en-US', { weekday: 'short', timeZone: 'UTC' });
 
@@ -109,16 +110,20 @@ function MyEvents({ events, onExplore }: { events: TrackEvent[]; onExplore: () =
     <Button title="Explore events" tone="secondary" onPress={onExplore} />
   </>;
 
-  const upcoming = events.filter(event => !event.is_past);
-  const past = events.filter(event => event.is_past).reverse();
+  const upcoming: TrackEvent[] = [];
+  const previous: TrackEvent[] = [];
+  for (const event of events) {
+    if (event.has_ended ?? event.is_past) previous.push(event);
+    else upcoming.push(event);
+  }
   return <>
     {upcoming.length ? <View style={styles.section}>
       <SectionTitle title="Upcoming" />
       <EventList events={upcoming} driver colored />
     </View> : null}
-    {past.length ? <View style={styles.section}>
-      <SectionTitle title="Past events" />
-      <EventList events={past} driver colored />
+    {previous.length ? <View style={styles.section}>
+      <SectionTitle title="Previous events" />
+      <EventList events={previous.reverse()} driver colored previous />
     </View> : null}
   </>;
 }
@@ -224,28 +229,32 @@ function ExploreEvents({ events }: { events: TrackEvent[] }) {
   </>;
 }
 
-function EventList({ events, driver = false, colored = false }: { events: TrackEvent[]; driver?: boolean; colored?: boolean }) {
+function EventList({ events, driver = false, colored = false, previous = false }: {
+  events: TrackEvent[]; driver?: boolean; colored?: boolean; previous?: boolean;
+}) {
   const rows = events.map((event, index) => <ScheduleRow
     key={event.id}
     event={event}
     driver={driver}
     kind={colored ? (event.type === 'private' ? 'private' : 'public') : undefined}
+    previous={previous}
     divided={!colored && index > 0}
   />);
   return colored ? <View style={styles.section}>{rows}</View> : <Card style={styles.list}>{rows}</Card>;
 }
 
-function ScheduleRow({ event, driver, kind, divided }: {
+function ScheduleRow({ event, driver, kind, divided, previous }: {
   event: TrackEvent;
   driver: boolean;
   kind?: EventKind;
   divided: boolean;
+  previous: boolean;
 }) {
   const day = new Date(`${event.date}T12:00:00Z`);
-  const tint = kind ? dayColors[kind] : undefined;
+  const tint = previous ? previousDayColors : kind ? dayColors[kind] : undefined;
   const time = event.start_time ? `${timeLabel(event.start_time)}${event.end_time ? `–${timeLabel(event.end_time)}` : ''}` : undefined;
   const price = driver && !event.has_event_access ? `Driver ${money(event.prices.driver)}` : undefined;
-  const status = driver ? event.ticket_status : undefined;
+  const status = previous ? 'Event ended' : driver ? event.ticket_status : undefined;
 
   return <Pressable
     accessibilityRole="button"
@@ -263,14 +272,14 @@ function ScheduleRow({ event, driver, kind, divided }: {
     </View>
     <View style={styles.copy}>
       <Text style={styles.title}>{event.name}</Text>
-      {tint ? <View style={styles.rowFooter}>
-        <Text style={[styles.kind, { color: tint.ink }]}>{tint.label}</Text>
+      {kind && tint ? <View style={styles.rowFooter}>
+        <Text style={[styles.kind, { color: tint.ink }]}>{dayColors[kind].label}</Text>
         <Text style={styles.meta}>{event.track.name}</Text>
       </View> : <Text style={styles.meta}>{[event.track.name, event.track.location].filter(Boolean).join(' · ')}</Text>}
       {time ? <Text style={styles.meta}>{time}</Text> : null}
       {price || status ? <View style={styles.rowFooter}>
         {price ? <Text style={styles.price}>{price}</Text> : null}
-        {status ? <Text style={[styles.status, event.has_event_access && styles.booked]}>{status}</Text> : null}
+        {status ? <Text style={[styles.status, event.has_event_access && styles.booked, previous && styles.endedBadge]}>{status}</Text> : null}
       </View> : null}
     </View>
     <Text style={[styles.arrow, tint && { color: tint.ink }]} accessible={false}>›</Text>
@@ -307,6 +316,7 @@ const styles = StyleSheet.create({
   price: { color: palette.ink, fontSize: 12, fontWeight: '800' },
   status: { color: palette.muted, fontSize: 12, fontWeight: '800' },
   booked: { color: palette.green, backgroundColor: palette.greenSoft, paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7 },
+  endedBadge: { color: palette.warning, backgroundColor: palette.warningSoft },
   arrow: { color: palette.accent, fontSize: 25 },
   pressed: { opacity: .65 },
 });

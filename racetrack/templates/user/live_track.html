@@ -1,4 +1,7 @@
 {% extends "base.html" %}
+{% block page_styles %}
+<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218-event-ended') }}">
+{% endblock %}
 {% block content %}
 <div class="audience-live-page"
      data-live-state-url="{{ url_for('user.attendee_live_state', event_id=event.id) }}"
@@ -9,7 +12,7 @@
   </header>
 
   <section class="audience-current-section" data-live-current aria-live="polite">{% include 'user/_live_current_section.html' %}</section>
-  <section class="audience-history-section" data-live-history>{% include 'user/_live_history_section.html' %}</section>
+  <section id="run-history" class="audience-history-section event-hub-section" data-live-history>{% include 'user/_live_history_section.html' %}</section>
 </div>
 <dialog class="run-video-dialog" data-run-video-dialog>
   <header><strong data-run-video-title>Run video</strong><button type="button" data-run-video-close aria-label="Close video"><i class="bi bi-x-lg"></i></button></header>

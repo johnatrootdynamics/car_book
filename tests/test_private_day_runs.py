@@ -414,6 +414,48 @@ class PrivateDayRunsTest(unittest.TestCase):
                 self.assertNotIn(b"Private run test (Today)", queue.data)
                 self.assertEqual(self.client.get(selected, base_url=self.origin).location, hub)
 
+    def test_same_day_event_moves_to_previous_and_replaces_the_live_view_at_cutoff(self):
+        with self.app.app_context():
+            event = db.session.get(Event, self.event_id)
+            event.event_date = self.today
+            db.session.commit()
+        cutoff = datetime.combine(self.today, time(16), tzinfo=ZoneInfo("America/New_York"))
+        self.browser_login("owner")
+        my_events = "/user/spectator/events?view=mine"
+        live_state = f"/user/events/{self.event_id}/live/state"
+        events_api = "/api/v1/mobile/driver/events?include_past=1"
+
+        with patch("racetrack.user_routes.track_now") as web_clock, patch("racetrack.services.track_time.track_now") as clock:
+            web_clock.return_value = clock.return_value = cutoff - timedelta(seconds=1)
+            upcoming = self.client.get(my_events, base_url=self.origin).get_data(as_text=True).split("Previous events")[0]
+            self.assertIn(self.web_day, upcoming)
+            live = self.client.get(live_state, base_url=self.origin).json
+            self.assertIn("The track is clear", live["current_html"])
+            before = self.client.get(self.private_day + "/live", headers=self.headers["owner"]).json
+            self.assertFalse(before["event"]["has_ended"])
+
+            web_clock.return_value = clock.return_value = cutoff
+            versions = {"current": live["current_version"], "history": live["history_version"]}
+            refreshed = self.client.get(live_state, base_url=self.origin, query_string=versions).json
+            self.assertIn("Event ended", refreshed["current_html"])
+            self.assertIn('href="#run-history"', refreshed["current_html"])
+            self.assertNotIn("The track is clear", refreshed["current_html"])
+            self.assertNotIn("history_html", refreshed)
+            page = self.client.get(self.web_day, base_url=self.origin).get_data(as_text=True)
+            self.assertIn('class="audience-event-ended"', page)
+            self.assertIn('id="run-history"', page)
+
+            listing = self.client.get(my_events, base_url=self.origin).get_data(as_text=True)
+            upcoming, previous = listing.split("Previous events", 1)
+            self.assertNotIn(self.web_day, upcoming)
+            self.assertIn(self.web_day, previous)
+            self.assertIn("Event ended", previous)
+            events = self.client.get(events_api, headers=self.headers["owner"]).json["events"]
+            self.assertTrue(next(event for event in events if event["id"] == self.event_id)["has_ended"])
+            history = self.client.get(self.private_day + "/history", headers=self.headers["owner"])
+            self.assertEqual(history.status_code, 200)
+            self.assertTrue(history.json["event"]["has_ended"])
+
     def test_live_run_fragments_refresh_when_a_driver_username_changes(self):
         contact_details = (self.owner_name, "private-run-driver@example.test", "202-555-0198")
         now = datetime.utcnow()

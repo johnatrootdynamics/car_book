@@ -1,6 +1,6 @@
 {% extends "base.html" %}
 {% block page_styles %}
-<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218-ticket-hero') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='event-access.css', v='20261218-event-ended') }}">
 <script src="{{ url_for('static', filename='event-qr.js', v='20261218') }}" defer></script>
 {% endblock %}
 {% block content %}
@@ -188,8 +188,8 @@
   {% endif %}
 
   <section class="event-hub-panel event-hub-live event-hub-section" id="live-track" aria-labelledby="live-title" data-live-state-url="{{ url_for('user.attendee_live_state', event_id=event.id) }}" data-current-version="{{ event_live_context.current_version }}" data-history-version="{{ event_live_context.history_version }}">
-    <header class="event-hub-panel-head"><div><span class="event-page-kicker">Live track</span><h3 id="live-title">Event activity</h3><p>Current track activity and completed runs update automatically.</p></div><span class="event-live-indicator"><i class="bi bi-circle-fill"></i> Live</span></header>
-    {% with active_runs=event_live_context.active_runs, completed_runs=event_live_context.completed_runs, shared_run_ids=event_live_context.shared_run_ids, vote_summary=event_live_context.vote_summary %}<div class="audience-current-section" data-live-current aria-live="polite">{% include 'user/_live_current_section.html' %}</div><div id="run-history" class="audience-history-section event-hub-section" data-live-history>{% include 'user/_live_history_section.html' %}</div>{% endwith %}
+    <header class="event-hub-panel-head"><div><span class="event-page-kicker">Live track</span><h3 id="live-title">Event activity</h3></div></header>
+    {% with event_ended=event_live_context.event_ended, active_runs=event_live_context.active_runs, completed_runs=event_live_context.completed_runs, shared_run_ids=event_live_context.shared_run_ids, vote_summary=event_live_context.vote_summary %}<div class="audience-current-section" data-live-current aria-live="polite">{% include 'user/_live_current_section.html' %}</div><div id="run-history" class="audience-history-section event-hub-section" data-live-history>{% include 'user/_live_history_section.html' %}</div>{% endwith %}
   </section>
   <dialog class="run-video-dialog" data-run-video-dialog><header><strong data-run-video-title>Run video</strong><button type="button" data-run-video-close aria-label="Close video"><i class="bi bi-x-lg"></i></button></header><video controls playsinline preload="metadata" data-run-video-player></video></dialog>
   {% if can_buy_tickets %}

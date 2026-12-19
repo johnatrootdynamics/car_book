@@ -113,20 +113,32 @@ export default function EventOperationScreen() {
   const copy = actionCopy[action];
 
   const eventSection = action === 'live' || action === 'history' ? action : null;
+  const endedLive = action === 'live' && data.event.has_ended;
   return <Screen header={eventSection ? <EventSectionNav eventId={String(data.event.id)} active={eventSection} /> : undefined}>
     {eventSection ? <Stack.Screen options={{ title: 'Event details' }} /> : null}
-    <View style={styles.heading}>
+    {endedLive ? <Card style={styles.eventEnded}>
+      <View style={styles.endedHeading}>
+        <SymbolView name={{ ios: 'flag.checkered', android: 'flag', web: 'flag' }} tintColor={palette.warning} size={24} accessible={false} />
+        <View style={styles.endedCopy}>
+          <Text accessibilityRole="header" style={styles.endedTitle}>Event ended</Text>
+          <Text style={styles.eventName}>{data.event.name} · {eventDate(data.event.date)}</Text>
+        </View>
+      </View>
+      <Button title="View Run History" tone="secondary" onPress={() => router.replace({
+        pathname: '/event-tools/[id]/[action]', params: { id: String(data.event.id), action: 'history' },
+      })} />
+    </Card> : <View style={styles.heading}>
       <Text style={styles.eyebrow}>{attendeeView && action === 'live' ? 'LIVE TRACK' : copy.eyebrow.toUpperCase()}</Text>
       <Text style={styles.title}>{copy.title}</Text>
       <Text style={styles.eventName}>{data.event.name} · {eventDate(data.event.date)}</Text>
       <Text style={styles.subtitle}>{copy.subtitle}</Text>
-    </View>
+    </View>}
     {error ? <Notice tone="error" text={error} /> : null}
     {action === 'general' && data.general ? <GeneralPanel eventId={params.id} data={data} onData={setData} /> : null}
     {action === 'participants' && data.participants ? <ParticipantsPanel eventId={params.id} data={data} onData={setData} /> : null}
     {action === 'schedule' && data.schedule ? <SchedulePanel eventId={params.id} data={data} onData={setData} /> : null}
     {action === 'lanes' && data.lanes ? <LanesPanel eventId={params.id} data={data} onData={setData} /> : null}
-    {action === 'live' && data.live ? <LivePanel data={data} /> : null}
+    {action === 'live' && data.live && !endedLive ? <LivePanel data={data} /> : null}
     {action === 'history' && data.history ? <HistoryPanel data={data} /> : null}
     {action === 'analytics' && data.analytics ? <AnalyticsPanel data={data} /> : null}
   </Screen>;
@@ -630,6 +642,10 @@ function capacityLabel(capacity: number, availability?: { remaining?: number | n
 function inspectionLabel(status: Participant['inspection_status']) { return status === 'passed' ? '✓ Inspection passed' : status === 'needs_attention' ? 'Inspection needs work' : 'Not inspected'; }
 
 const styles = StyleSheet.create({
+  eventEnded: { gap: 14, borderLeftWidth: 4, borderColor: palette.warning, backgroundColor: palette.warningSoft },
+  endedHeading: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  endedCopy: { flex: 1 },
+  endedTitle: { color: palette.warning, fontSize: 22, fontWeight: '900' },
   heading: { gap: 4, paddingVertical: 3 }, eyebrow: { color: palette.accent, fontSize: 11, fontWeight: '900', letterSpacing: 1.2 }, title: { color: palette.ink, fontSize: 29, fontWeight: '900' }, eventName: { color: palette.ink, fontSize: 14, fontWeight: '800', marginTop: 2 }, subtitle: { color: palette.muted, fontSize: 14, lineHeight: 20, marginTop: 2 },
   notice: { borderRadius: 14, padding: 14 }, successNotice: { backgroundColor: palette.greenSoft }, errorNotice: { backgroundColor: palette.redSoft }, noticeText: { fontWeight: '800', lineHeight: 19 }, successText: { color: palette.green }, errorText: { color: palette.red },
   summaryCard: { gap: 2 }, cardTitle: { color: palette.ink, fontSize: 17, fontWeight: '900' }, actionText: { color: palette.accent, fontWeight: '900' }, deleteText: { color: palette.red, fontWeight: '900' }, disabledText: { color: palette.muted }, detailRow: { flexDirection: 'row', justifyContent: 'space-between', gap: 15, paddingTop: 12, marginTop: 10, borderTopWidth: 1, borderTopColor: palette.line }, detailValue: { color: palette.ink, fontWeight: '800', textAlign: 'right', flexShrink: 1 }, layoutImage: { width: '100%', height: 180, borderRadius: 14, marginTop: 14, resizeMode: 'cover' },

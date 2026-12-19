@@ -123,6 +123,7 @@ from .services.event_access_service import (
 )
 from .services.wallet_service import wallet_links_for_ticket
 from .services.run_service import active_run_ids, expire_stale_track_states, visible_community_run_posts
+from .services.track_time import event_has_ended
 from .services.run_vote_service import record_run_vote, run_vote_summary
 from .services.rental_calendar_service import (
     RentalScheduleApprovalRequired, create_private_opening, customer_rental_slots, lock_rental_track,
@@ -770,6 +771,7 @@ def _event_payload(event, include_availability=False):
         "date": event.event_date.isoformat(),
         "start_time": _iso(event.event_start_time),
         "end_time": _iso(event.event_end_time),
+        "has_ended": event_has_ended(event),
         "type": event.event_type,
         "track": {
             "id": event.track.id,

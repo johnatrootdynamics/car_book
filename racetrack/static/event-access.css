@@ -18,6 +18,26 @@
   border-color: var(--brand-success-border);
   background: var(--brand-success-soft);
 }
+.event-access-status.is-ended {
+  color: var(--brand-warning);
+  border-color: var(--brand-warning-border);
+  background: var(--brand-warning-soft);
+}
+.audience-event-ended {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+  padding: 14px 16px;
+  color: var(--brand-warning);
+  background: var(--brand-warning-soft);
+  border: 1px solid var(--brand-warning-border);
+  border-inline-start: 4px solid var(--brand-warning);
+  border-radius: 9px;
+}
+.audience-event-ended > div { display: flex; align-items: center; gap: 10px; font-size: 1.05rem; }
+.audience-event-ended > a { display: inline-flex; align-items: center; gap: 8px; }
 .event-owned-heading .event-access-status { margin-bottom: .25rem; }
 .event-owned-header.has-driver-ticket { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; }
 .event-hero-ticket {
@@ -158,6 +178,11 @@
   --event-tint: #35274e;
   --event-tint-border: #6a5288;
   --event-tint-text: var(--brand-purple);
+}
+.event-owned-list.is-previous .owned-event-link {
+  --event-tint: #262d39;
+  --event-tint-border: #4b5565;
+  --event-tint-text: #b8c3d2;
 }
 .ui-system .event-owned-list .owned-event-link {
   grid-template-columns: auto minmax(0, 1fr) auto;
